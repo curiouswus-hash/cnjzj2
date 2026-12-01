@@ -21,6 +21,8 @@ export default {
         primary: '#534AB7',
         'primary-dark': '#3C3489',
         'primary-light': '#EEEDFE',
+        'highlight-active': '#FAC775',
+        'highlight-debug': '#C026D3',
         'risk-high': '#A32D2D',
         'risk-high-bg': '#FCEBEB',
         'risk-medium': '#854F0B',
