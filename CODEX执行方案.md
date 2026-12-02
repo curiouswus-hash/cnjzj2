@@ -475,15 +475,14 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js';
 
 **给 Codex：**
 
-> 实现 `POST /api/review`，入参 `{ fullText, plan, dimensionId }`。
-> 提取该维度相关段落：把 fullText 按 `\n` 切块，用关键词命中筛选，最多带 3000 字上下文。
-> 调用 reviewer prompt，输出严格 JSON，校验后转成 `RiskItem`。
-> 支持一个维度产出 0–3 条结论；0 条也要返回（表示未发现问题）。
-> 这条 route 用 NDJSON 流式返回。
+> 实现 `POST /api/review`，入参 `{ fullText, contractType, dimension }`，其中 `dimension` 包含名称和理由。
+> 将 `fullText` 原样传入 reviewer prompt，仅在超过 8,000 字时截断，让模型结合合同前后条款审查指定维度。
+> 调用模型返回 JSON，校验后得到 0–3 条 `RiskDraft`。没有风险时，审查结果的 `note` 简述该维度的检查结果。
+> 接口用 NDJSON 逐行发送 `risk` 事件，失败时发送 `error` 事件，最后发送 `done`。
 
 **验收：**
 - [ ] 单个维度响应时间 < 15s
-- [ ] 未发现问题的维度返回空数组而不是编一条
+- [ ] 未发现问题时，审查结果含 `note`，接口只发送 `done`
 
 ---
 

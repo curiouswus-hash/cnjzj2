@@ -1,0 +1,58 @@
+import type { RiskItem } from '@/lib/types';
+
+export const mockRisks: RiskItem[] = [
+  {
+    id: 'mock-signing-time',
+    dimensionId: 'term-and-probation',
+    level: 'high',
+    title: '签约时点表述不一致',
+    quote: '三、乙方试用期满后，如无被证明不符合聘（录）用条件、严重违纪违\n章及因违法被追究刑事责任的情况，甲方应将乙方转为正式员工（签订劳\n动合同）。',
+    quoteRange: null,
+    statute: {
+      code: '《中华人民共和国民法典》',
+      article: '第四百九十五条',
+      text: '待人工核录',
+      scope: ['tripartite', 'internship', 'lease'],
+    },
+    issue: '转正条款括注签订劳动合同，和报到后签约的表述容易产生歧义。',
+    advice: '明确签订书面劳动合同的时间，并约定试用期。',
+    confidence: 'high',
+    status: 'proposed',
+  },
+  {
+    id: 'mock-breach-liability',
+    dimensionId: 'breach-and-remedies',
+    level: 'medium',
+    title: '违约责任范围待明确',
+    quote: '双方应严格履行协议约\n定内容，若任何一方违约，均须承担违约责任。',
+    quoteRange: null,
+    statute: {
+      code: '《中华人民共和国民法典》',
+      article: '第五百七十七条',
+      text: '待人工核录',
+      scope: ['tripartite', 'internship', 'lease'],
+    },
+    issue: '条款概括约定了违约责任，未明确具体情形和补救方式。',
+    advice: '列明常见违约情形、通知流程及对应责任。',
+    confidence: 'medium',
+    status: 'proposed',
+  },
+  {
+    id: 'mock-school-submission',
+    dimensionId: 'school-submission',
+    level: 'info',
+    title: '留意协议书交回时限',
+    quote: '乙方须在签订协议后十五个工作日内，将协议书交回学校就业工作\n部门。',
+    quoteRange: null,
+    statute: {
+      code: '《中华人民共和国民法典》',
+      article: '第五百零九条',
+      text: '待人工核录',
+      scope: ['tripartite', 'internship', 'lease'],
+    },
+    issue: '学校收件期限从协议签订后开始计算。',
+    advice: '记录签署日期，并保留提交凭证。',
+    confidence: 'high',
+    status: 'proposed',
+  },
+];

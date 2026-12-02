@@ -1,20 +1,8 @@
 import type { DocIndex } from '@/lib/types';
 import { fixRadicals } from './extract';
+import { buildCompactMap, locateCompactQuote } from './quote-match';
 
 type Range = { start: number; end: number };
-
-function buildCompactMap(text: string): { compact: string; map: number[] } {
-  let compact = '';
-  const map: number[] = [];
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c && !/\s/.test(c)) {
-      compact += c;
-      map.push(i);
-    }
-  }
-  return { compact, map };
-}
 
 /**
  * 把 LLM 返回的原文引用定位回 doc.fullText 的字符区间。
@@ -33,16 +21,14 @@ export function locateQuote(doc: DocIndex, quote: string): Range | null {
   const exact = T.indexOf(q);
   if (exact >= 0) return { start: exact, end: exact + q.length };
 
-  const { compact, map } = buildCompactMap(T);
+  const compactText = buildCompactMap(T);
+  const { compact, map } = compactText;
   const qc = q.replace(/\s+/g, '');
   if (!qc) return null;
 
   // 2. 忽略空白后匹配
-  const p2 = compact.indexOf(qc);
-  if (p2 >= 0) {
-    const last = Math.min(p2 + qc.length - 1, map.length - 1);
-    return { start: map[p2]!, end: map[last]! + 1 };
-  }
+  const compactMatch = locateCompactQuote(compactText, qc);
+  if (compactMatch) return compactMatch;
 
   // 3. 前缀 70%
   if (qc.length > 10) {

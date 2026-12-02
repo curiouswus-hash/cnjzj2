@@ -40,6 +40,7 @@ export type Statute = {
   code: string;
   article: string;
   text: string;
+  scope: ContractType[];
 };
 
 export type RiskItem = {

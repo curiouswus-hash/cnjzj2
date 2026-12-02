@@ -9,6 +9,7 @@ import { cancelPdfRenders, getPdfErrorMessage, INVALID_PDF_MESSAGE, usePdfDocume
 
 export type PdfViewerHandle = {
   scrollToPage: (page: number) => void;
+  scrollToBlock: (blockId: string) => void;
 };
 
 type RenderProgress = {
@@ -23,13 +24,14 @@ type Props = {
   activeRange: { start: number; end: number } | null;
   /** 提取文字层时用的 scale，从 store 的 pdfScale 取 */
   extractScale: number;
+  className?: string;
   debug?: boolean;
   onBlockClick?: (b: TextBlock) => void;
 };
 
 const skeletonClass = 'animate-pulse bg-risk-info-bg motion-reduce:animate-none';
 
-const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBuffer, blocks, activeRange, extractScale, debug, onBlockClick }, ref) {
+const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBuffer, blocks, activeRange, extractScale, className, debug, onBlockClick }, ref) {
   const containerRef = useRef<HTMLElement>(null);
   const [containerWidth, setContainerWidth] = useState(0);
   const [attempt, setAttempt] = useState(0);
@@ -47,6 +49,23 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBu
     scrollToPage(page) {
       if (!Number.isInteger(page) || page < 1) return;
       containerRef.current?.querySelector(`[data-page-number="${page}"]`)?.scrollIntoView({ block: 'start', inline: 'nearest' });
+    },
+    scrollToBlock(blockId) {
+      const container = containerRef.current;
+      const target = container?.querySelector(`[data-text-block-id="${CSS.escape(blockId)}"]`);
+      if (!container || !target) return;
+
+      if (container.scrollHeight <= container.clientHeight) {
+        target.scrollIntoView({ block: 'center', inline: 'nearest' });
+        return;
+      }
+
+      const viewport = container.getBoundingClientRect();
+      const block = target.getBoundingClientRect();
+      container.scrollBy({
+        top: block.top - viewport.top + (block.height - viewport.height) / 2,
+        left: block.left - viewport.left + (block.width - viewport.width) / 2,
+      });
     },
   }), []);
 
@@ -112,7 +131,7 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBu
   }, [pdf, viewports]);
 
   return (
-    <section ref={containerRef} aria-label="PDF 预览" className="w-full min-w-0 overflow-x-auto px-2 pb-3 pt-2">
+    <section ref={containerRef} aria-label="PDF 预览" className={`w-full min-w-0 overflow-x-auto px-2 pb-3 pt-2 ${className ?? ''}`}>
       {error ? (
         <div className="rounded-surface border border-border bg-surface px-5 py-8 text-center">
           <p role="alert" className="font-semibold text-risk-high">{error}</p>

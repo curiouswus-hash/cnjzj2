@@ -1,0 +1,114 @@
+[
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第四百九十五条",
+    "text": "待人工核录",
+    "scope": ["tripartite", "internship", "lease"],
+    "tags": ["预约合同", "预约义务", "三方协议", "试用期", "试用期错位"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第四百九十六条",
+    "text": "待人工核录",
+    "scope": ["tripartite", "internship", "lease"],
+    "tags": ["格式条款", "提示义务", "说明义务"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第四百九十七条",
+    "text": "待人工核录",
+    "scope": ["tripartite", "internship", "lease"],
+    "tags": ["格式条款", "加重责任", "排除主要权利"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第五百零九条",
+    "text": "待人工核录",
+    "scope": ["tripartite", "internship", "lease"],
+    "tags": ["按约履行", "诚信履行", "协助义务", "实习报酬"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第五百四十三条",
+    "text": "待人工核录",
+    "scope": ["tripartite", "internship", "lease"],
+    "tags": ["合同变更", "协商一致", "租金上涨"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第五百六十二条",
+    "text": "待人工核录",
+    "scope": ["tripartite", "internship", "lease"],
+    "tags": ["协商解除", "约定解除", "提前解约"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第五百六十三条",
+    "text": "待人工核录",
+    "scope": ["tripartite", "internship", "lease"],
+    "tags": ["法定解除", "单方解除", "提前解约"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第五百七十七条",
+    "text": "待人工核录",
+    "scope": ["tripartite", "internship", "lease"],
+    "tags": ["违约责任", "继续履行", "补救措施", "赔偿损失"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第五百八十五条",
+    "text": "待人工核录",
+    "scope": ["tripartite", "internship", "lease"],
+    "tags": ["违约金", "违约金调减", "违约责任", "押金", "押金扣除"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第七百零七条",
+    "text": "待人工核录",
+    "scope": ["lease"],
+    "tags": ["租赁期限", "六个月", "书面形式"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第七百一十二条",
+    "text": "待人工核录",
+    "scope": ["lease"],
+    "tags": ["维修责任", "出租人维修", "另有约定"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第七百一十三条",
+    "text": "待人工核录",
+    "scope": ["lease"],
+    "tags": ["维修责任", "自行维修", "维修费用", "减租"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第七百一十九条",
+    "text": "待人工核录",
+    "scope": ["lease"],
+    "tags": ["违约金", "转租违约金", "欠租代付", "次承租人"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第七百二十五条",
+    "text": "待人工核录",
+    "scope": ["lease"],
+    "tags": ["买卖不破租赁", "房东卖房", "所有权变动"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第七百三十条",
+    "text": "待人工核录",
+    "scope": ["lease"],
+    "tags": ["不定期租赁", "不定期租赁解除", "不定期租赁提前通知"]
+  },
+  {
+    "code": "《中华人民共和国民法典》",
+    "article": "第七百三十四条",
+    "text": "待人工核录",
+    "scope": ["lease"],
+    "tags": ["租期届满", "续租", "优先承租"]
+  }
+]

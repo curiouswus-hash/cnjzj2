@@ -1,20 +1,23 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import PdfViewer from '@/components/doc/PdfViewer';
+import { useEffect, useRef, useState } from 'react';
+import PdfViewer, { type PdfViewerHandle } from '@/components/doc/PdfViewer';
+import MockRiskPanel from '@/components/panel/MockRiskPanel';
 import { extractDocIndex } from '@/lib/pdf/extract';
 import { locateQuote } from '@/lib/pdf/locate';
 import { useReviewStore } from '@/lib/store/review';
 import type { TextBlock } from '@/lib/types';
 
 type QuoteRange = ReturnType<typeof locateQuote>;
+const isDevelopment = process.env.NODE_ENV === 'development';
 
 export default function ReviewPage() {
   const fileBuffer = useReviewStore((state) => state.fileBuffer);
   const fileName = useReviewStore((state) => state.fileName);
   const pdfScale = useReviewStore((state) => state.pdfScale);
   const doc = useReviewStore((state) => state.docIndex);
+  const viewerRef = useRef<PdfViewerHandle>(null);
   const [debug, setDebug] = useState(false);
   const [blocks, setBlocks] = useState<TextBlock[]>([]);
   const [activeRange, setActiveRange] = useState<QuoteRange>(null);
@@ -76,11 +79,11 @@ export default function ReviewPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-5xl px-4 pb-8 pt-5">
+    <main className={`mx-auto w-full px-4 pb-8 pt-5 ${isDevelopment ? 'max-w-7xl' : 'max-w-5xl'}`}>
       <h1 title={fileName} className="mx-2 mb-3 truncate text-heading-sm font-semibold text-primary-dark">
         {fileName}
       </h1>
-      {process.env.NODE_ENV === 'development' && (
+      {isDevelopment && (
         <div className="border-b bg-white px-4 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-1.5">
@@ -160,14 +163,28 @@ export default function ReviewPage() {
         </div>
       )}
       {err && <p role="alert" className="mx-2 mb-2 text-risk-high">文字层提取失败：{err}</p>}
-      <PdfViewer
-        fileBuffer={fileBuffer}
-        blocks={blocks}
-        activeRange={activeRange}
-        extractScale={extractScale}
-        debug={debug}
-        onBlockClick={process.env.NODE_ENV === 'development' && fullText ? (b) => console.log(b.str) : undefined}
-      />
+      <div className={isDevelopment ? 'mt-4 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]' : undefined}>
+        {isDevelopment && (
+          <MockRiskPanel
+            fileBuffer={fileBuffer}
+            doc={doc}
+            onRange={(range, blockId) => {
+              showDebugRange(range);
+              if (blockId) viewerRef.current?.scrollToBlock(blockId);
+            }}
+          />
+        )}
+        <PdfViewer
+          ref={viewerRef}
+          fileBuffer={fileBuffer}
+          blocks={blocks}
+          activeRange={activeRange}
+          extractScale={extractScale}
+          className={isDevelopment ? 'max-h-[60dvh] lg:col-start-1 lg:row-start-1 lg:max-h-[max(18rem,calc(100dvh-12rem))]' : undefined}
+          debug={debug}
+          onBlockClick={isDevelopment && fullText ? (b) => console.log(b.str) : undefined}
+        />
+      </div>
     </main>
   );
 }

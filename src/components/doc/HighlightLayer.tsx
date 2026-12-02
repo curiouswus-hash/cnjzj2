@@ -35,6 +35,7 @@ export default function HighlightLayer({
         return (
           <div
             key={b.id}
+            data-text-block-id={b.id}
             onClick={() => onBlockClick?.(b)}
             className={[
               'pointer-events-auto absolute cursor-pointer rounded-[2px]',
