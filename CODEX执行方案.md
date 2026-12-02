@@ -477,8 +477,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js';
 
 > 实现 `POST /api/review`，入参 `{ fullText, contractType, dimension }`，其中 `dimension` 包含名称和理由。
 > 将 `fullText` 原样传入 reviewer prompt，仅在超过 8,000 字时截断，让模型结合合同前后条款审查指定维度。
-> 调用模型返回 JSON，校验后得到 0–3 条 `RiskDraft`。没有风险时，审查结果的 `note` 简述该维度的检查结果。
+> 审查正文条款的实质风险，排除填写完整性、空白栏、签章状态和仅涉及表述、格式或联系方式核实的事项。调用模型返回 JSON，校验后每个维度最多保留 2 条 `RiskDraft`。没有风险时，审查结果的 `note` 简述该维度的检查结果。
 > 接口用 NDJSON 逐行发送 `risk` 事件，失败时发送 `error` 事件，最后发送 `done`。
+> 批量请求传入 `{ fullText, contractType, dimensions }`，其中 `dimensions` 为计划生成的五个维度，含 `id`、`name` 和 `reason`。汇总时，只有 `quoteRange` 的交集超过较短引用的 85%，且 `title` 指向同一个法律问题，才合并并保留等级更高的一条。同级保留问题描述更具体的一条。按 high、medium、info 排序并最多发送 8 条。
 
 **验收：**
 - [ ] 单个维度响应时间 < 15s
