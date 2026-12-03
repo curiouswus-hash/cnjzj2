@@ -35,7 +35,6 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
   const historyId = `risk-${risk.id}-history`;
   const historyOpen = historyVisibility !== null;
   const style = levelStyles[risk.level];
-  const basis = risk.statute ? formatStatute(risk.statute) : '合同原文。';
   const checking = risk.status === 'challenged';
   const decision = getReviewDecision(risk);
   const retracted = decision === 'retract';
@@ -101,13 +100,18 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
             )}
           </div>
           <dl className="grid grid-cols-[26px_minmax(0,1fr)] gap-x-2 gap-y-1 break-words">
-            <dt className="font-semibold text-primary-dark">依据</dt>
-            <dd>
-              {basis}
-              {upheld && risk.review?.newStatute && (
-                <p className="mt-1"><span className="mr-1 font-semibold text-primary-dark">补充</span>{formatStatute(risk.review.newStatute)}</p>
-              )}
-            </dd>
+            {risk.statute && (
+              <>
+                <dt className="font-semibold text-primary-dark">依据</dt>
+                <dd>{formatStatute(risk.statute)}</dd>
+              </>
+            )}
+            {upheld && risk.review?.newStatute && (
+              <>
+                <dt className="font-semibold text-primary-dark">补充</dt>
+                <dd>{formatStatute(risk.review.newStatute)}</dd>
+              </>
+            )}
             <dt className="font-semibold text-primary-dark">问题</dt>
             <dd>{risk.issue}</dd>
             <dt className="font-semibold text-primary-dark">建议</dt>
