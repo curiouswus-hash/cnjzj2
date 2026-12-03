@@ -1,12 +1,15 @@
-import type { ContractType, Dimension, RiskItem } from '@/lib/types';
-import { chat, LLMError } from '@/lib/llm/client';
+import type { ContractType, Dimension, RiskItem, Statute, StatuteSearchTrace } from '@/lib/types';
+import { chat, chatStream, LLMError } from '@/lib/llm/client';
+import type { StreamEvent } from '@/lib/llm/ndjson';
 import { normalizeRiskDraft, parseRiskResult, RiskDraftSchema, type RiskDraft } from '@/lib/llm/schema';
 import { buildCompactMap, locateCompactQuote } from '@/lib/pdf/quote-match';
-import { searchStatutes } from '@/lib/rag/statutes';
+import { getStatuteId, searchStatutes } from '@/lib/rag/statutes';
 import { REVIEWER_PROMPT } from './prompts';
+import { findMissingKeywords, findRequiredClauses, findUnreviewedKeywords, resolveRequiredKeyword } from './required-clauses';
 import { compareRiskPriority, summarizeRisks } from './risk-summary';
 
 type ReviewDimension = Pick<Dimension, 'name' | 'reason'>;
+type ReviewInput = { fullText: string; contractType: ContractType; dimension: ReviewDimension; requiredKeyword?: string };
 
 const FORM_STATUS = /未(?:完整)?填(?:写|报|列)?|填(?:写|报|列)(?:不完整|不全|不齐)|漏填|空白栏|栏(?:位|目)?留空|(?:签章|签字|签名|盖章)(?:不齐|不全|缺失|空缺)|(?:未见|缺少)(?:签章|签字|签名|盖章)|未(?:签章|签字|签名|盖章)/u;
 const EDITORIAL_CHECK = /表述规范|表述不规范|格式(?:建议|不规范)|联系方式(?:需|待)?(?:核实|核验)|(?:核实|核验)联系方式/u;
@@ -14,91 +17,226 @@ const OPERATIVE_TERMS = /应当|应在|应于|应向|应由|必须|须|不得|�
 const FILING_CONSEQUENCE_GAP = /(?:备案|交回|交还|报送)[^。；\n]{0,30}(?:(?:未(?:规定|约定|说明|明确|与)|缺少|无(?:对应|逾期))[^。；\n]{0,20}后果|后果(?:未明确|未约定|不明))/u;
 const LATE_FILING_PENALTY = /(?:逾期|未按期|未按规定|未在[^。；]{0,20}内)[^。；]{0,36}(?:取消|拒绝|视为|失效|承担|处罚|违约|作废|不予|不得)/u;
 
-function isNonSubstantiveFinding({ title, issue, quote }: RiskDraft): boolean {
+const dimensionScope: Partial<Record<string, string>> = {
+  主体资格: '只报告正文条款中明确影响签约资格或授权的事实或限制。仅需核对名称、证照、印章、签名或联系人时，返回空数组。生效所需签章属于「协议生效与备案」。',
+  协议生效与备案: '只报告协议何时或满足哪些条件生效，以及备案、交回、报送条款的约束与后果。违约金金额、服务期长度、试用期安排和单方解除权本身不属于这一维度。',
+  违约金与服务期: '只报告直接规定违约金、赔偿义务或服务期限的条款。若某段只约定哪方可以单方解除或可免责，且没有规定违约方实际应承担的违约金或赔偿义务，交给「解除与争议」，此处不报告。',
+  解除与争议: '对同一条款中互相对应的双方解除权和免责约定，合为一条结论。服务期与违约金的金额或计算归「违约金与服务期」。',
+};
+const TERMINATION_RIGHT = /单方(?:解除|解约)|(?:解除|解约)权|无责(?:解除|解约)/u;
+const PAYMENT_WAIVER = /(?:无需|无须|不必|不再|不用|不|免于)(?:支付|承担|赔偿)[^。；，、\n]{0,20}(?:违约金|违约责任|损失)/gu;
+const PENALTY_OR_SERVICE = /违约金|赔偿|承担违约责任|服务期|连续服务/u;
+
+function isReportableFinding(dimension: ReviewDimension, { title, issue, quote, requiredKeyword }: RiskDraft): boolean {
   const description = `${title}\n${issue}`;
   const layoutOnly = (FORM_STATUS.test(description) || EDITORIAL_CHECK.test(description))
     && !OPERATIVE_TERMS.test(quote);
   const unsubstantiatedFilingConsequence = FILING_CONSEQUENCE_GAP.test(description)
     && !LATE_FILING_PENALTY.test(quote);
-  return layoutOnly || unsubstantiatedFilingConsequence;
+  const outOfScopeTermination = !requiredKeyword && dimension.name === '违约金与服务期'
+    && TERMINATION_RIGHT.test(description)
+    && !PENALTY_OR_SERVICE.test(quote.replace(PAYMENT_WAIVER, ''));
+  return !layoutOnly && !unsubstantiatedFilingConsequence && !outOfScopeTermination;
 }
 
-export async function reviewDimension(params: {
-  fullText: string;
-  contractType: ContractType;
-  dimension: ReviewDimension;
-}): Promise<{ risks: RiskDraft[]; note?: string }> {
-  const { fullText, contractType, dimension } = params;
-  const contractText = fullText.slice(0, 8_000);
-  const statuteCandidates = searchStatutes(`${dimension.name} ${dimension.reason}`, contractType, 4)
-    .map(({ code, article, text }) => ({ id: `${code} ${article}`, code, article, text }));
-  const statuteIds = new Set(statuteCandidates.map(({ id }) => id));
+function prepareReview({ fullText, contractType, dimension, requiredKeyword }: ReviewInput) {
+  const requiredKeywords = findRequiredClauses(fullText, contractType)
+    .filter((clause) => clause.dimensionName === dimension.name && (!requiredKeyword || clause.keyword === requiredKeyword))
+    .map(({ keyword }) => keyword);
+  if (requiredKeyword && requiredKeywords.length === 0) {
+    throw new LLMError('补审词未在该维度的合同原文中命中。', 'parse');
+  }
+  const contractText = requiredKeywords.length > 0 ? fullText : fullText.slice(0, 8_000);
 
-  const raw = await chat([
+  const query = [dimension.name, dimension.reason, ...requiredKeywords].join(' ');
+  const matches = searchStatutes(query, contractType, 4);
+  const statutes = new Map(matches.map((statute) => [getStatuteId(statute), statute]));
+  const statuteSearch = { query, count: matches.length };
+  const statuteCandidates = [...statutes].map(([id, { code, article, text }]) => ({ id, code, article, text }));
+  const compactText = buildCompactMap(contractText);
+
+  function validateEvidence(risk: RiskDraft): RiskDraft | null {
+    let { quote, statuteId } = risk;
+    if (!quote.trim()) return null;
+    if (!contractText.includes(quote)) {
+      const range = locateCompactQuote(compactText, quote.replace(/\s+/g, ''));
+      if (!range) return null;
+      quote = contractText.slice(range.start, range.end);
+      if (!RiskDraftSchema.shape.quote.safeParse(quote).success) return null;
+    }
+    if (statuteId !== null && !statutes.has(statuteId)) statuteId = null;
+    return normalizeRiskDraft({ ...risk, quote, statuteId, requiredKeyword: resolveRequiredKeyword({ ...risk, quote }, requiredKeywords) });
+  }
+
+  const messages = [
     { role: 'system', content: REVIEWER_PROMPT },
     {
       role: 'user',
-      content: `你只负责「${dimension.name}」这一个方面，其他方面的风险即使发现了也不要输出。\n`
-        + JSON.stringify({ contractType, dimension, contractText, statuteCandidates }),
+      content: requiredKeyword
+        ? JSON.stringify({ contractType, dimension, requiredKeyword, requiredKeywords, contractText, statuteCandidates })
+        : `只审查「${dimension.name}」的常规问题及本次分配的必查项。以下范围仅适用于常规问题。\n`
+          + (dimensionScope[dimension.name] ? `${dimensionScope[dimension.name]}\n` : '')
+          + JSON.stringify({ contractType, dimension, requiredKeywords, contractText, statuteCandidates }),
     },
-  ], { json: true });
+  ] as const;
+
+  function isReportable(risk: RiskDraft): boolean {
+    if (requiredKeyword && risk.requiredKeyword !== requiredKeyword) return false;
+    if (risk.level === 'info') {
+      const quote = risk.quote.replace(/\s+/g, '');
+      if (requiredKeywords.some((keyword) => quote.includes(keyword))) return false;
+    }
+    return isReportableFinding(dimension, risk);
+  }
+
+  return { messages: [...messages], statutes, statuteSearch, validateEvidence, isReportable, requiredKeywords };
+}
+
+function limitOrdinaryRisks(risks: RiskDraft[], limit = 2): RiskDraft[] {
+  let ordinaryCount = 0;
+  return risks.filter((risk) => risk.requiredKeyword || ordinaryCount++ < limit);
+}
+
+function finishReview(raw: string, { validateEvidence, isReportable, requiredKeywords }: ReturnType<typeof prepareReview>) {
   const result = parseRiskResult(raw);
   if (!result.ok) throw new LLMError('模型返回的审查结果格式不正确，请重试。', 'parse', result.error);
 
-  if (result.data.risks.length === 0) {
-    return { risks: [], note: result.data.note?.trim() || '在该维度未发现可报告的风险。' };
-  }
-
-  const compactText = buildCompactMap(contractText);
-  const risks: RiskDraft[] = [];
-  for (const risk of result.data.risks) {
-    let { quote, statuteId } = risk;
-    if (!quote.trim()) continue;
-    if (!contractText.includes(quote)) {
-      const range = locateCompactQuote(compactText, quote.replace(/\s+/g, ''));
-      if (!range) continue;
-      quote = contractText.slice(range.start, range.end);
-      if (!RiskDraftSchema.shape.quote.safeParse(quote).success) continue;
-    }
-    if (statuteId !== null && !statuteIds.has(statuteId)) statuteId = null;
-    risks.push(normalizeRiskDraft({ ...risk, quote, statuteId }));
-  }
-  if (risks.length === 0) {
+  const locatedRisks = result.data.risks.map(validateEvidence).filter((risk) => risk !== null);
+  if (result.data.risks.length > 0 && locatedRisks.length === 0) {
     throw new LLMError('模型返回的风险引用无法在合同原文中定位，请重试。', 'parse');
   }
-  const reportableRisks = risks.filter((risk) => !isNonSubstantiveFinding(risk));
-  if (reportableRisks.length === 0) return { risks: [], note: '在该维度未发现可报告的条款风险。' };
-  return { ...result.data, risks: reportableRisks.sort(compareRiskPriority).slice(0, 2) };
+  const risks = limitOrdinaryRisks(locatedRisks.filter(isReportable).sort(compareRiskPriority));
+  const checkedKeywords = requiredKeywords.filter((keyword) => (
+    result.data.checkedKeywords.includes(keyword) && !risks.some((risk) => risk.requiredKeyword === keyword)
+  ));
+  const note = result.data.note?.trim() || (risks.length === 0 ? '在该维度未发现可报告的风险。' : undefined);
+  return { risks, checkedKeywords, note };
+}
+
+// The rest of the JSON envelope may still be generating when the first object is complete.
+function firstRiskObject(text: string): string | undefined {
+  const prefix = /^\s*\{\s*"risks"\s*:\s*\[\s*(?=\{)/.exec(text);
+  if (!prefix) return;
+
+  const start = prefix[0].length;
+  let depth = 0;
+  let inString = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString && char === '\\') {
+      index += 1;
+    } else if (char === '"') {
+      inString = !inString;
+    } else if (!inString) {
+      if (char === '{') depth += 1;
+      if (char === '}' && --depth === 0) return text.slice(start, index + 1);
+    }
+  }
+}
+
+export async function reviewDimension(params: ReviewInput, onSearch?: (trace: StatuteSearchTrace) => void) {
+  const review = prepareReview(params);
+  onSearch?.(review.statuteSearch);
+  return finishReview(await chat(review.messages, { json: true }), review);
+}
+
+export async function* streamReviewDimension(params: ReviewInput): AsyncIterable<
+  { type: 'risk'; data: RiskDraft & { statute: Statute | null } }
+  | Extract<StreamEvent, { type: 'reviewed' | 'statute-search' }>
+> {
+  const review = prepareReview(params);
+  const { messages, statutes, statuteSearch, validateEvidence, isReportable } = review;
+  yield { type: 'statute-search', ...statuteSearch };
+
+  const withStatute = (risk: RiskDraft) => ({ ...risk, statute: statutes.get(risk.statuteId ?? '') ?? null });
+  let raw = '';
+  let foundFirstObject = false;
+  let firstRisk: RiskDraft | null = null;
+
+  for await (const chunk of chatStream(messages, { json: true })) {
+    raw += chunk;
+    if (foundFirstObject) continue;
+    const object = firstRiskObject(raw);
+    if (!object) continue;
+    foundFirstObject = true;
+    let value: unknown;
+    try { value = JSON.parse(object); } catch { continue; }
+    const parsed = RiskDraftSchema.safeParse(value);
+    if (!parsed.success) continue;
+    const risk = validateEvidence(normalizeRiskDraft(parsed.data));
+    if (!risk || !isReportable(risk)) continue;
+
+    firstRisk = risk;
+    yield { type: 'risk', data: withStatute(risk) };
+  }
+
+  const { risks, checkedKeywords } = finishReview(raw, review);
+  const alreadySent = firstRisk ? risks.findIndex((risk) => JSON.stringify(risk) === JSON.stringify(firstRisk)) : -1;
+  const remaining = firstRisk && !firstRisk.requiredKeyword ? 1 : 2;
+  for (const risk of limitOrdinaryRisks(risks.filter((_, index) => index !== alreadySent), remaining)) {
+    yield { type: 'risk', data: withStatute(risk) };
+  }
+  yield { type: 'reviewed', checkedKeywords };
 }
 
 export async function reviewContract(params: {
   fullText: string;
   contractType: ContractType;
   dimensions: Pick<Dimension, 'id' | 'name' | 'reason'>[];
-}): Promise<{
+}, onSearch?: (trace: StatuteSearchTrace) => void): Promise<{
   risks: (RiskDraft & Pick<RiskItem, 'dimensionId' | 'quoteRange'>)[];
   errors: { dimensionName: string; cause: unknown }[];
+  checkedDimensions: { dimensionId: string; checkedKeywords: string[] }[];
 }> {
   const { fullText, contractType, dimensions } = params;
-  const results = await Promise.all(dimensions.map(async (dimension) => {
-    try {
-      const { risks } = await reviewDimension({ fullText, contractType, dimension });
-      return risks.map((risk) => {
-        // reviewDimension returns quotes copied from the same fullText.
-        const start = fullText.indexOf(risk.quote);
-        return {
-          ...risk,
-          dimensionId: dimension.id,
-          quoteRange: { start, end: start + risk.quote.length },
-        };
-      });
-    } catch (cause) {
-      return { dimensionName: dimension.name, cause };
-    }
-  }));
+  const risks: (RiskDraft & Pick<RiskItem, 'dimensionId' | 'quoteRange'>)[] = [];
+  const errors: { dimensionName: string; cause: unknown }[] = [];
+  const checkedDimensions: { dimensionId: string; checkedKeywords: string[] }[] = [];
+  const requiredClauses = findRequiredClauses(fullText, contractType);
 
-  return {
-    risks: summarizeRisks(results.flatMap((result) => Array.isArray(result) ? result : [])),
-    errors: results.flatMap((result) => Array.isArray(result) ? [] : [result]),
-  };
+  function reportMissing(dimensionName: string, keywords: string[]) {
+    if (keywords.length > 0) {
+      errors.push({ dimensionName, cause: new LLMError(`必查条款「${keywords.join('、')}」可能漏检。`, 'parse') });
+    }
+  }
+
+  async function review(dimension: (typeof dimensions)[number]) {
+    const keywords = requiredClauses.filter(({ dimensionName }) => dimension.name === dimensionName).map(({ keyword }) => keyword);
+    const findings: typeof risks = [];
+    const checkedKeywords = new Set<string>();
+    let completed = false;
+
+    async function run(requiredKeyword?: string) {
+      try {
+        const result = await reviewDimension({ fullText, contractType, dimension, requiredKeyword }, onSearch);
+        completed = true;
+        for (const keyword of result.checkedKeywords) checkedKeywords.add(keyword);
+        for (const risk of result.risks) {
+          const start = fullText.indexOf(risk.quote);
+          findings.push({ ...risk, dimensionId: dimension.id, quoteRange: { start, end: start + risk.quote.length } });
+        }
+      } catch (cause) {
+        if (!requiredKeyword) errors.push({ dimensionName: dimension.name, cause });
+      }
+    }
+
+    await run();
+    for (const keyword of findUnreviewedKeywords(keywords, findings, checkedKeywords)) await run(keyword);
+    const unreviewed = findUnreviewedKeywords(keywords, findings, checkedKeywords);
+    const checked = completed && unreviewed.length === 0 && findings.length === 0;
+    if (checked) checkedDimensions.push({ dimensionId: dimension.id, checkedKeywords: [...checkedKeywords] });
+    reportMissing(dimension.name, findMissingKeywords(unreviewed, findings.length, checked));
+    return findings;
+  }
+
+  for (let offset = 0; offset < dimensions.length; offset += 2) {
+    const batch = await Promise.all(dimensions.slice(offset, offset + 2).map(review));
+    risks.push(...batch.flat());
+  }
+
+  for (const { keyword, dimensionName } of requiredClauses) {
+    if (!dimensions.some(({ name }) => name === dimensionName)) reportMissing(dimensionName, [keyword]);
+  }
+
+  return { risks: summarizeRisks(risks), errors, checkedDimensions };
 }

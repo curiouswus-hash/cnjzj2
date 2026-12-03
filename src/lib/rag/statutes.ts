@@ -5,6 +5,19 @@ type StatuteRecord = Statute & { tags: string[] };
 
 const STATUTES = records as StatuteRecord[];
 
+export function getStatuteId({ code, article }: Pick<Statute, 'code' | 'article'>): string {
+  return `${code} ${article}`;
+}
+
+function toStatute({ code, article, text, scope }: StatuteRecord): Statute {
+  return { code, article, text, scope: [...scope] };
+}
+
+export function findStatuteById(id: string, contractType: ContractType): Statute | null {
+  const record = STATUTES.find((statute) => statute.scope.includes(contractType) && getStatuteId(statute) === id);
+  return record ? toStatute(record) : null;
+}
+
 function scoreStatute(statute: StatuteRecord, keywords: string[]): number {
   const fields = [statute.article, ...statute.tags];
   return keywords.reduce((score, keyword) => {
@@ -22,5 +35,5 @@ export function searchStatutes(query: string, contractType: ContractType, topK =
     .filter(({ score }) => score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, Math.max(0, topK))
-    .map(({ statute: { code, article, text, scope } }) => ({ code, article, text, scope: [...scope] }));
+    .map(({ statute }) => toStatute(statute));
 }

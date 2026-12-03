@@ -12,7 +12,7 @@ test('deduplicates contained quotes and overlaps strictly greater than 85 percen
   const overlapping = risk('overlapping', 'medium', 14, 114);
   const boundary = risk('boundary', 'info', 15, 115);
 
-  assert.deepEqual(summarizeRisks([contained, boundary, overlapping, primary]), [primary, boundary]);
+  assert.deepEqual(summarizeRisks([contained, boundary, overlapping, primary]), [boundary, primary]);
 });
 
 test('keeps the more specific issue when overlapping risks have equal levels', () => {
@@ -30,14 +30,14 @@ test('keeps both effectiveness and breach-liability risks citing Article 7 verba
   const breach = risk('breach', 'medium', start, end, '任何一方违约均须承担责任，但责任范围不明确。', '第七条违约责任范围不清楚');
   const duplicate = risk('duplicate', 'info', start + 1, end, breach.issue, '违约责任范围不明');
 
-  assert.deepEqual(summarizeRisks([effectiveness, breach, duplicate]), [breach, effectiveness]);
+  assert.deepEqual(summarizeRisks([effectiveness, breach, duplicate]), [effectiveness, breach]);
 });
 
 test('keeps different problems within the same topic and quote', () => {
   const excessiveAmount = risk('amount', 'high', 0, 100, '五万元违约金可能明显超过实际损失。', '违约金金额过高');
   const unclearTrigger = risk('trigger', 'medium', 0, 100, '条款没有说明哪种行为会触发罚款。', '违约金触发条件不明');
 
-  assert.deepEqual(summarizeRisks([unclearTrigger, excessiveAmount]), [excessiveAmount, unclearTrigger]);
+  assert.deepEqual(summarizeRisks([unclearTrigger, excessiveAmount]), [unclearTrigger, excessiveAmount]);
 });
 
 test('merges clear paraphrases of the same unilateral termination problem', () => {
@@ -47,10 +47,10 @@ test('merges clear paraphrases of the same unilateral termination problem', () =
   assert.deepEqual(summarizeRisks([first, second]), [second]);
 });
 
-test('sorts by level and caps the final summary at eight risks', () => {
+test('keeps the eight highest-priority risks in input order', () => {
   const info = Array.from({ length: 8 }, (_, index) => risk(`info-${index}`, 'info', index * 10, index * 10 + 9));
   const medium = risk('medium', 'medium', 100, 110);
   const high = risk('high', 'high', 110, 120);
 
-  assert.deepEqual(summarizeRisks([...info, medium, high]), [high, medium, ...info.slice(0, 6)]);
+  assert.deepEqual(summarizeRisks([...info, medium, high]), [...info.slice(0, 6), medium, high]);
 });

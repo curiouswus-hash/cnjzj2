@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useRef, useState, type DragEvent } from 'react';
 import { useReviewStore } from '@/lib/store/review';
+import { rememberReviewFile } from '@/lib/store/review-document';
 
 const examples = ['三方协议', '实习协议', '租房合同'];
 
@@ -28,10 +29,9 @@ export default function DropZone({ title }: { title: string }) {
     setError('');
 
     try {
-      const buffer = await file.arrayBuffer();
-      const { setFileName, setFileBuffer } = useReviewStore.getState();
-      setFileName(file.name);
-      setFileBuffer(buffer);
+      const uploadedFile = { fileName: file.name, fileBuffer: await file.arrayBuffer() };
+      rememberReviewFile(uploadedFile);
+      useReviewStore.getState().setFile(uploadedFile);
       router.push('/review');
     } catch {
       reading.current = false;
@@ -113,7 +113,7 @@ export default function DropZone({ title }: { title: string }) {
         />
         {error && <p role="alert" className="mb-2 text-risk-high">{error}</p>}
         <p id="upload-privacy" className="text-auxiliary text-risk-info">
-          文件在你的浏览器内解析，合同原文不会上传
+          PDF 在浏览器内解析。开始审查后会发送提取的合同文字。
         </p>
 
         <ul aria-label="示例合同" className="mt-6 flex flex-wrap justify-center gap-2">

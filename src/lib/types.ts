@@ -16,9 +16,11 @@ export type DocIndex = {
   blocks: TextBlock[];
 };
 
+export type ReviewFile = { fileName: string; fileBuffer: ArrayBuffer };
+
 export type ContractType = 'tripartite' | 'internship' | 'lease';
 
-export type DimensionStatus = 'pending' | 'running' | 'done' | 'skipped';
+export type DimensionStatus = 'pending' | 'running' | 'done';
 
 export type Dimension = {
   id: string;
@@ -32,9 +34,27 @@ export type ReviewPlan = {
   dimensions: Dimension[];
 };
 
+export type ReviewDimension = Dimension & {
+  count: number;
+  checkedKeywordCount?: number;
+  missingKeywords?: string[];
+  error?: string;
+};
+
+export type ReviewPlanWithProgress = Omit<ReviewPlan, 'dimensions'> & { dimensions: ReviewDimension[] };
+
 export type RiskLevel = 'high' | 'medium' | 'info';
+export type NegotiationTone = 'firm' | 'soft';
 
 export type RiskStatus = 'proposed' | 'challenged' | 'upheld' | 'retracted';
+export type ChallengeDecision = 'uphold' | 'retract';
+
+export type ChallengeHistoryEntry = {
+  order: number;
+  reason: string;
+  decision: ChallengeDecision;
+  reply: string;
+};
 
 export type Statute = {
   code: string;
@@ -43,6 +63,8 @@ export type Statute = {
   scope: ContractType[];
 };
 
+export type StatuteSearchTrace = { query: string; count: number };
+
 export type RiskItem = {
   id: string;
   dimensionId: string;
@@ -50,11 +72,16 @@ export type RiskItem = {
   title: string;
   quote: string;
   quoteRange: { start: number; end: number } | null;
+  requiredKeyword?: string;
   statute: Statute | null;
   issue: string;
   advice: string;
   confidence: 'high' | 'medium' | 'low';
   status: RiskStatus;
+  challengeCount: number;
+  challengeHistory: ChallengeHistoryEntry[];
+  review?: { reason: string; newStatute: Statute | null };
+  negotiation?: { script: string; tone: NegotiationTone };
 };
 
 export type AuditEntry = {
@@ -62,4 +89,6 @@ export type AuditEntry = {
   at: number;
   type: 'tool' | 'risk' | 'challenge' | 'retract' | 'uphold' | 'system';
   message: string;
+  dimensionId?: string;
+  riskId?: string;
 };

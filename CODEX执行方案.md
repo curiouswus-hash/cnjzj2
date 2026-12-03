@@ -395,7 +395,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js';
 > 在 `src/data/mock-risks.ts` 里手写 3 条 RiskItem，quote 字段必须是**真实从测试 PDF 里复制出来的原句**。
 > 在 `/review` 页挂一个临时按钮「用假数据跑一遍」，点击后：
 > 3 条卡片依次（间隔 400ms）出现在右侧列表；每条出现时调用 `locateQuote` 得到 range，触发左侧高亮并滚动。
-> 这个按钮只在 `process.env.NODE_ENV === 'development'` 下显示。
+> 这个调试按钮只在 `/review?debug=1` 时显示。
 
 **验收：**
 - [ ] 点按钮，右侧出三条卡片，左侧对应句子同步标黄

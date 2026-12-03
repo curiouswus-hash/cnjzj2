@@ -8,7 +8,7 @@ type Range = { start: number; end: number };
  * 把 LLM 返回的原文引用定位回 doc.fullText 的字符区间。
  * 四级降级，全部失败返回 null —— 绝不返回近似位置。
  */
-export function locateQuote(doc: DocIndex, quote: string): Range | null {
+export function locateQuote(doc: DocIndex, quote: string, { exactOnly = false } = {}): Range | null {
   if (!quote) return null;
 
   const T = doc.fullText;
@@ -29,6 +29,7 @@ export function locateQuote(doc: DocIndex, quote: string): Range | null {
   // 2. 忽略空白后匹配
   const compactMatch = locateCompactQuote(compactText, qc);
   if (compactMatch) return compactMatch;
+  if (exactOnly) return null;
 
   // 3. 前缀 70%
   if (qc.length > 10) {

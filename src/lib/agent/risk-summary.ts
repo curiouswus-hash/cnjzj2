@@ -1,7 +1,7 @@
 import type { RiskItem, RiskLevel } from '@/lib/types';
 
 type RankedRisk = Pick<RiskItem, 'level' | 'issue'>;
-type LocatedRisk = RankedRisk & Pick<RiskItem, 'title' | 'quoteRange'>;
+type LocatedRisk = RankedRisk & Pick<RiskItem, 'title' | 'quoteRange' | 'requiredKeyword'>;
 
 const LEVEL_PRIORITY: Record<RiskLevel, number> = { high: 3, medium: 2, info: 1 };
 const QUOTE_OVERLAP_THRESHOLD = 0.85;
@@ -36,14 +36,29 @@ function normalizeIssueTitle(title: string): string {
 }
 
 export function summarizeRisks<T extends LocatedRisk>(risks: readonly T[]): T[] {
-  const kept: T[] = [];
-  for (const candidate of [...risks].sort(compareRiskPriority)) {
-    const issueTitle = normalizeIssueTitle(candidate.title);
-    if (issueTitle && kept.some(({ title, quoteRange }) => (
-      hasHighQuoteOverlap(quoteRange, candidate.quoteRange) && normalizeIssueTitle(title) === issueTitle
-    ))) continue;
-    kept.push(candidate);
-    if (kept.length === 8) break;
+  const candidates = risks.map((risk, index) => ({ risk, index, issueTitle: normalizeIssueTitle(risk.title) }));
+  type Candidate = (typeof candidates)[number];
+
+  function compareCandidates(first: Candidate, second: Candidate): number {
+    return compareRiskPriority(first.risk, second.risk) || first.index - second.index;
   }
-  return kept;
+
+  function isDuplicate(first: Candidate, second: Candidate): boolean {
+    return first.issueTitle !== '' && first.issueTitle === second.issueTitle
+      && hasHighQuoteOverlap(first.risk.quoteRange, second.risk.quoteRange);
+  }
+
+  const required = candidates.filter(({ risk }) => risk.requiredKeyword);
+  const keptIndexes = new Set(required.map(({ index }) => index));
+  // A required finding displaces an ordinary duplicate only if it has priority.
+  let ordinary = candidates.filter((candidate) => !candidate.risk.requiredKeyword
+    && !required.some((other) => isDuplicate(other, candidate) && compareCandidates(other, candidate) < 0));
+
+  for (let count = 0; count < 8 && ordinary.length > 0; count += 1) {
+    const best = ordinary.reduce((first, second) => compareCandidates(first, second) < 0 ? first : second);
+    keptIndexes.add(best.index);
+    ordinary = ordinary.filter((candidate) => candidate !== best && !isDuplicate(best, candidate));
+  }
+
+  return risks.filter((_, index) => keptIndexes.has(index));
 }

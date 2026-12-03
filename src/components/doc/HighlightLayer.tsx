@@ -1,6 +1,6 @@
 'use client';
 
-import type { TextBlock } from '@/lib/types';
+import type { RiskItem, TextBlock } from '@/lib/types';
 
 const TOP_INSET = 0.10;    // 顶部让出 em 框的上方留白
 const BOTTOM_PAD = 0.02;   // 下沿略微越过基线，保住笔画末端
@@ -8,49 +8,56 @@ const BOTTOM_PAD = 0.02;   // 下沿略微越过基线，保住笔画末端
 type Props = {
   blocks: TextBlock[];
   page: number;
-  activeRange: { start: number; end: number } | null;
+  activeRange: RiskItem['quoteRange'];
+  previewRanges: NonNullable<RiskItem['quoteRange']>[];
   /** 当前渲染 scale / 提取时 scale。窗口缩放后靠它换算，不必重新提取 */
   scaleRatio?: number;
   debug?: boolean;
-  onBlockClick?: (block: TextBlock) => void;
 };
 
 export default function HighlightLayer({
   blocks,
   page,
   activeRange,
+  previewRanges,
   scaleRatio = 1,
   debug = false,
-  onBlockClick,
 }: Props) {
-  const isActive = (b: TextBlock) =>
-    !!activeRange && b.charStart < activeRange.end && b.charEnd > activeRange.start;
-
   const pageBlocks = blocks.filter((b) => b.page === page);
+  const ranges = activeRange ? [activeRange] : previewRanges;
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-10">
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[5]">
       {pageBlocks.map((b) => {
-        const active = isActive(b);
+        const matches = ranges.filter(({ start, end }) => b.charStart < end && b.charEnd > start);
+        const blockLength = b.charEnd - b.charStart;
         return (
           <div
             key={b.id}
             data-text-block-id={b.id}
-            onClick={() => onBlockClick?.(b)}
-            className={[
-              'pointer-events-auto absolute cursor-pointer rounded-[2px]',
-              'transition-colors duration-150',
-              active ? 'bg-[rgba(250,199,117,0.55)]' : 'hover:bg-[rgba(83,74,183,0.14)]',
-            ].join(' ')}
+            className="pointer-events-none absolute rounded-[2px]"
             style={{
               left: b.rect.x * scaleRatio,
               top: (b.rect.y + b.rect.h * TOP_INSET) * scaleRatio,
               width: b.rect.w * scaleRatio,
               height: b.rect.h * (1 - TOP_INSET + BOTTOM_PAD) * scaleRatio,
-              outline: active ? '1.5px solid #BA7517' : debug ? '1px solid rgba(200,0,80,0.55)' : undefined,
-              outlineOffset: active ? 0 : debug ? '-0.5px' : undefined,
+              outline: debug ? '1px solid rgba(200,0,80,0.55)' : undefined,
+              outlineOffset: debug ? '-0.5px' : undefined,
             }}
-          />
+          >
+            {matches.map(({ start, end }, index) => {
+              const left = Math.max(0, start - b.charStart);
+              const right = Math.min(blockLength, end - b.charStart);
+              return (
+                <span
+                  key={index}
+                  data-quote-highlight={activeRange ? 'manual' : 'preview'}
+                  className="pointer-events-none absolute inset-y-0 rounded-[2px] bg-highlight/55 outline outline-[1.5px] outline-highlight-bd"
+                  style={{ left: `${100 * left / blockLength}%`, width: `${100 * (right - left) / blockLength}%` }}
+                />
+              );
+            })}
+          </div>
         );
       })}
     </div>

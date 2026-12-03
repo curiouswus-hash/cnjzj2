@@ -6,7 +6,14 @@ const MAX_PREVIEW_PAGES = 12;
 export const INVALID_PDF_MESSAGE = '文件已损坏或不是有效的 PDF';
 
 type PdfLoadResult =
-  | { status: 'ready'; pages: PDFPageProxy[]; pageCount: number; baseWidth: number; renderTasks: Set<RenderTask> }
+  | {
+    status: 'ready';
+    pages: PDFPageProxy[];
+    pageCount: number;
+    baseWidth: number;
+    renderTasks: Set<RenderTask>;
+    textReadSignal: AbortSignal;
+  }
   | { status: 'error'; message: string };
 
 export function getPdfErrorMessage(error: unknown) {
@@ -28,8 +35,10 @@ export function usePdfDocument(fileBuffer: ArrayBuffer, attempt: number) {
     let loadingTask: PDFDocumentLoadingTask | undefined;
     let pdf: PDFDocumentProxy | undefined;
     const renderTasks = new Set<RenderTask>();
+    const textReadController = new AbortController();
 
     function releaseDocument() {
+      textReadController.abort();
       cancelPdfRenders(renderTasks);
       const destruction = pdf ? pdf.destroy() : loadingTask?.destroy();
       pdf = undefined;
@@ -55,7 +64,11 @@ export function usePdfDocument(fileBuffer: ArrayBuffer, attempt: number) {
 
         const baseWidth = pages[0]?.getViewport({ scale: 1 }).width;
         if (!baseWidth) throw new Error('PDF has no measurable first page');
-        setResult({ fileBuffer, attempt, value: { status: 'ready', pages, pageCount, baseWidth, renderTasks } });
+        setResult({
+          fileBuffer,
+          attempt,
+          value: { status: 'ready', pages, pageCount, baseWidth, renderTasks, textReadSignal: textReadController.signal },
+        });
       } catch (error) {
         if (disposed) return;
         releaseDocument();

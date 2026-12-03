@@ -1,6 +1,13 @@
+import type { StatuteSearchTrace } from '@/lib/types';
+
+export const NDJSON_CONTENT_TYPE = 'application/x-ndjson';
+
 export type StreamEvent =
   | { type: 'plan'; data: unknown }
   | { type: 'risk'; data: unknown }
+  | { type: 'challenge'; data: unknown }
+  | ({ type: 'statute-search' } & StatuteSearchTrace)
+  | { type: 'reviewed'; checkedKeywords: string[]; dimensionId?: string }
   | { type: 'done' }
   | { type: 'error'; message: string };
 
@@ -18,7 +25,23 @@ function parseEvent(value: unknown): StreamEvent | undefined {
   switch (value.type) {
     case 'plan':
     case 'risk':
+    case 'challenge':
       if ('data' in value) return { type: value.type, data: value.data };
+      break;
+    case 'statute-search':
+      if ('query' in value && typeof value.query === 'string' && 'count' in value
+        && typeof value.count === 'number' && Number.isSafeInteger(value.count) && value.count >= 0) {
+        return { type: 'statute-search', query: value.query, count: value.count };
+      }
+      break;
+    case 'reviewed':
+      if ('checkedKeywords' in value && Array.isArray(value.checkedKeywords)
+        && value.checkedKeywords.every((keyword) => typeof keyword === 'string')) {
+        const dimensionId = 'dimensionId' in value && typeof value.dimensionId === 'string' ? value.dimensionId : undefined;
+        return dimensionId === undefined
+          ? { type: 'reviewed', checkedKeywords: value.checkedKeywords }
+          : { type: 'reviewed', checkedKeywords: value.checkedKeywords, dimensionId };
+      }
       break;
     case 'done':
       return { type: 'done' };
@@ -28,6 +51,43 @@ function parseEvent(value: unknown): StreamEvent | undefined {
       }
       break;
   }
+}
+
+export function streamNdjson(
+  produce: (write: (event: StreamEvent) => boolean) => Promise<void>,
+  { status = 200, getErrorMessage }: { status?: number; getErrorMessage: (error: unknown) => string },
+): Response {
+  const encoder = new TextEncoder();
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      function write(event: StreamEvent) {
+        if (cancelled) return false;
+        controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        return true;
+      }
+
+      try {
+        await produce(write);
+      } catch (error) {
+        write({ type: 'error', message: getErrorMessage(error) });
+      } finally {
+        write({ type: 'done' });
+        if (!cancelled) controller.close();
+      }
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+
+  return new Response(body, {
+    status,
+    headers: {
+      'Content-Type': `${NDJSON_CONTENT_TYPE}; charset=utf-8`,
+      'Cache-Control': 'no-store',
+    },
+  });
 }
 
 export async function* parseNdjsonStream(

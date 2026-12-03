@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { maxChallengeCount, normalizeChallengeText } from '@/lib/challenge';
 import type { ReviewPlan } from '@/lib/types';
 
 export const RiskDraftSchema = z.object({
@@ -9,16 +10,58 @@ export const RiskDraftSchema = z.object({
   advice: z.string().min(10).max(200),
   confidence: z.enum(['high', 'medium', 'low']),
   statuteId: z.string().nullable(),
+  requiredKeyword: z.string().trim().min(1).nullish().transform((keyword) => keyword ?? undefined),
 });
 
 export const ReviewResultSchema = z.object({
-  risks: z.array(RiskDraftSchema).max(3),
+  risks: z.array(RiskDraftSchema),
+  checkedKeywords: z.array(z.string().trim().min(1)).default([]),
   note: z.string().max(120).optional(),
 });
 
 export const ContractTypeSchema = z.enum(['tripartite', 'internship', 'lease'], {
   error: 'contractType 必须是 tripartite、internship 或 lease。',
 });
+export const NegotiationToneSchema = z.enum(['firm', 'soft']);
+
+const StatuteSchema = z.object({
+  code: z.string().trim().min(1),
+  article: z.string().trim().min(1),
+  text: z.string(),
+  scope: z.array(ContractTypeSchema),
+});
+
+const ChallengeDecisionSchema = z.enum(['uphold', 'retract']);
+
+export const ChallengeReasonSchema = z.string().trim().refine((reason) => normalizeChallengeText(reason).length > 0);
+
+export const ChallengeHistorySchema = z.array(z.object({
+  order: z.int().positive(),
+  reason: ChallengeReasonSchema,
+  decision: ChallengeDecisionSchema,
+  reply: z.string().trim().min(1),
+})).max(maxChallengeCount).refine((history) => history.every(({ order }, index) => order === index + 1));
+
+export const RiskItemSchema = RiskDraftSchema.omit({ statuteId: true }).extend({
+  id: z.string().trim().min(1),
+  dimensionId: z.string().trim().min(1),
+  quoteRange: z.object({ start: z.int().nonnegative(), end: z.int().positive() })
+    .refine(({ start, end }) => start < end)
+    .nullable(),
+  statute: StatuteSchema.nullable(),
+  status: z.enum(['proposed', 'challenged', 'upheld', 'retracted']),
+  challengeCount: z.int().nonnegative().default(0),
+  challengeHistory: ChallengeHistorySchema.default([]),
+  negotiation: z.object({ script: z.string(), tone: NegotiationToneSchema }).optional(),
+});
+
+export const ChallengeResultSchema = z.object({
+  decision: ChallengeDecisionSchema,
+  reason: z.string().trim().refine((reason) => reason.replace(/[\s\p{P}\p{S}]/gu, '').length >= 16),
+  newStatuteId: z.string().trim().min(1).nullable().optional(),
+});
+
+export const ChallengeResponseSchema = ChallengeResultSchema.extend({ newStatute: StatuteSchema.nullable() });
 
 export const PlanSchema = z.object({
   contractType: ContractTypeSchema,
@@ -31,6 +74,7 @@ export const PlanSchema = z.object({
 export type RiskDraft = z.infer<typeof RiskDraftSchema>;
 export type ReviewResult = z.infer<typeof ReviewResultSchema>;
 export type PlanDraft = z.infer<typeof PlanSchema>;
+export type ChallengeResult = z.infer<typeof ChallengeResultSchema>;
 
 export function normalizeRiskDraft(draft: RiskDraft): RiskDraft {
   return {

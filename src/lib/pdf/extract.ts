@@ -1,4 +1,3 @@
-import * as pdfjsLib from 'pdfjs-dist';
 import type { DocIndex, TextBlock } from '@/lib/types';
 
 const MAX_PAGES = 12;
@@ -116,12 +115,8 @@ export async function extractDocIndex(
 ): Promise<DocIndex> {
   const { scale, fileName = '', maxPages = MAX_PAGES } = opts;
 
-  const pdf = await pdfjsLib.getDocument({
-    data: buffer.slice(0),
-    cMapUrl: '/cmaps/',
-    cMapPacked: true,
-    standardFontDataUrl: '/standard_fonts/',
-  }).promise;
+  const { getPdfPageTextContent, loadPdfDocument } = await import('./load');
+  const pdf = await loadPdfDocument(buffer).promise;
 
   const blocks: TextBlock[] = [];
   let fullText = '';
@@ -131,7 +126,7 @@ export async function extractDocIndex(
     for (let n = 1; n <= pageCount; n++) {
       const page = await pdf.getPage(n);
       const vp = page.getViewport({ scale });
-      const tc = await page.getTextContent({ includeMarkedContent: false });
+      const tc = await getPdfPageTextContent(buffer, page);
 
       let idx = 0;
 

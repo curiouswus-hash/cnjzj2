@@ -1,15 +1,14 @@
 'use client';
 
-import type { PageViewport } from 'pdfjs-dist';
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { useReviewStore } from '@/lib/store/review';
-import type { TextBlock } from '@/lib/types';
+import type { PageViewport, TextLayerRenderTask } from 'pdfjs-dist';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { RiskItem, TextBlock } from '@/lib/types';
 import HighlightLayer from './HighlightLayer';
 import { cancelPdfRenders, getPdfErrorMessage, INVALID_PDF_MESSAGE, usePdfDocument } from './usePdfDocument';
 
 export type PdfViewerHandle = {
   scrollToPage: (page: number) => void;
-  scrollToBlock: (blockId: string) => void;
+  scrollToBlock: (blockId: string, revealViewer?: boolean) => void;
 };
 
 type RenderProgress = {
@@ -21,24 +20,24 @@ type RenderProgress = {
 type Props = {
   fileBuffer: ArrayBuffer;
   blocks: TextBlock[];
-  activeRange: { start: number; end: number } | null;
-  /** 提取文字层时用的 scale，从 store 的 pdfScale 取 */
+  activeRange: RiskItem['quoteRange'];
+  previewRanges: NonNullable<RiskItem['quoteRange']>[];
   extractScale: number;
   className?: string;
   debug?: boolean;
-  onBlockClick?: (b: TextBlock) => void;
 };
 
 const skeletonClass = 'animate-pulse bg-risk-info-bg motion-reduce:animate-none';
 
-const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBuffer, blocks, activeRange, extractScale, className, debug, onBlockClick }, ref) {
+const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBuffer, blocks, activeRange, previewRanges, extractScale, className, debug }, ref) {
   const containerRef = useRef<HTMLElement>(null);
+  const textLayersRef = useRef(new Map<HTMLDivElement, TextLayerRenderTask>());
   const [containerWidth, setContainerWidth] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [progress, setProgress] = useState<RenderProgress>();
   const result = usePdfDocument(fileBuffer, attempt);
   const pdf = result?.status === 'ready' ? result : null;
-  const scale = pdf && containerWidth > 0 ? Math.max(0.9, Math.min(2, containerWidth / pdf.baseWidth)) : null;
+  const scale = pdf && containerWidth > 0 ? Math.min(2, containerWidth / pdf.baseWidth) : null;
   const viewports = useMemo(() => pdf && scale !== null ? pdf.pages.map((page) => page.getViewport({ scale })) : [], [pdf, scale]);
   const scaleRatio = scale === null ? 1 : scale / extractScale;
   const currentProgress = progress?.viewports === viewports ? progress : undefined;
@@ -50,13 +49,14 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBu
       if (!Number.isInteger(page) || page < 1) return;
       containerRef.current?.querySelector(`[data-page-number="${page}"]`)?.scrollIntoView({ block: 'start', inline: 'nearest' });
     },
-    scrollToBlock(blockId) {
+    scrollToBlock(blockId, revealViewer = false) {
       const container = containerRef.current;
       const target = container?.querySelector(`[data-text-block-id="${CSS.escape(blockId)}"]`);
       if (!container || !target) return;
+      if (revealViewer) container.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
       if (container.scrollHeight <= container.clientHeight) {
-        target.scrollIntoView({ block: 'center', inline: 'nearest' });
+        if (revealViewer) target.scrollIntoView({ block: 'center', inline: 'nearest' });
         return;
       }
 
@@ -80,19 +80,17 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBu
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    useReviewStore.getState().setPdfScale(scale);
-  }, [scale]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!pdf || viewports.length === 0) return;
 
     const canvases = containerRef.current?.querySelectorAll<HTMLCanvasElement>('.page > canvas');
+    const textLayers = textLayersRef.current;
     const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
     let cancelled = false;
 
     const renderPages = async () => {
       try {
+        const { getPdfPageTextContent, renderTextLayer } = await import('@/lib/pdf/load');
         for (const [index, page] of pdf.pages.entries()) {
           if (cancelled) return;
 
@@ -115,6 +113,24 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBu
           } finally {
             pdf.renderTasks.delete(task);
           }
+          if (cancelled) return;
+
+          const textLayerDiv = document.createElement('div');
+          try {
+            const tc = await getPdfPageTextContent(fileBuffer, page, pdf.textReadSignal);
+            if (cancelled) return;
+
+            textLayerDiv.className = 'textLayer';
+            textLayerDiv.style.setProperty('--scale-factor', String(viewport.scale));
+            canvas.after(textLayerDiv);
+            const textTask = renderTextLayer({ textContentSource: tc, container: textLayerDiv, viewport });
+            textLayers.set(textLayerDiv, textTask);
+            await textTask.promise;
+          } catch {
+            // Keep the canvas visible if the PDF's text layer fails to render.
+            textLayerDiv.remove();
+            textLayers.delete(textLayerDiv);
+          }
 
           if (!cancelled) setProgress({ viewports, count: index + 1 });
         }
@@ -127,8 +143,13 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBu
     return () => {
       cancelled = true;
       cancelPdfRenders(pdf.renderTasks);
+      for (const [element, task] of textLayers) {
+        task.cancel();
+        element.remove();
+      }
+      textLayers.clear();
     };
-  }, [pdf, viewports]);
+  }, [fileBuffer, pdf, viewports]);
 
   return (
     <section ref={containerRef} aria-label="PDF 预览" className={`w-full min-w-0 overflow-x-auto px-2 pb-3 pt-2 ${className ?? ''}`}>
@@ -157,21 +178,21 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBu
               <div
                 key={index + 1}
                 data-page-number={index + 1}
-                className="page relative shrink-0 bg-white shadow-sm"
+                className="page relative isolate shrink-0 bg-white shadow-sm"
                 style={{ width: viewport.width, height: viewport.height }}
               >
                 <canvas
                   role="img"
                   aria-label={`第 ${index + 1} 页`}
-                  className="absolute left-0 top-0 h-full w-full"
+                  className="absolute left-0 top-0 z-0 h-full w-full"
                 />
                 <HighlightLayer
                   blocks={blocks}
                   page={index + 1}
                   activeRange={activeRange}
+                  previewRanges={previewRanges}
                   scaleRatio={scaleRatio}
                   debug={debug}
-                  onBlockClick={onBlockClick}
                 />
                 {index >= renderedCount && <div aria-hidden="true" className={`absolute inset-0 ${skeletonClass}`} />}
               </div>
