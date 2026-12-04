@@ -1,10 +1,11 @@
+import { z } from 'zod';
 import type { ContractType, Dimension, RiskItem, Statute, StatuteSearchTrace } from '@/lib/types';
 import { chat, chatStream, LLMError } from '@/lib/llm/client';
 import type { StreamEvent } from '@/lib/llm/ndjson';
 import { normalizeRiskDraft, parseRiskResult, RiskDraftSchema, type RiskDraft } from '@/lib/llm/schema';
 import { buildCompactMap, locateCompactQuote } from '@/lib/pdf/quote-match';
 import { getStatuteId, searchStatutes } from '@/lib/rag/statutes';
-import { REVIEWER_PROMPT } from './prompts';
+import { REVIEWER_PROMPT, REVIEW_ISSUE_FORMAT, REVIEW_ISSUE_LIMITS } from './prompts';
 import { findMissingKeywords, findRequiredClauses, findUnreviewedKeywords, resolveRequiredKeyword } from './required-clauses';
 import { compareRiskPriority, summarizeRisks } from './risk-summary';
 
@@ -19,13 +20,47 @@ const LATE_FILING_PENALTY = /(?:逾期|未按期|未按规定|未在[^。；]{0,
 
 const dimensionScope: Partial<Record<string, string>> = {
   主体资格: '只报告正文条款中明确影响签约资格或授权的事实或限制。仅需核对名称、证照、印章、签名或联系人时，返回空数组。生效所需签章属于「协议生效与备案」。',
-  协议生效与备案: '只报告协议何时或满足哪些条件生效，以及备案、交回、报送条款的约束与后果。违约金金额、服务期长度、试用期安排和单方解除权本身不属于这一维度。',
+  协议生效与备案: '只报告原文明示的特殊生效限制，或迟交、迟备案、迟报送会触发的具体不利后果。仅约定双方签字生效、仅规定交回或备案期限的，返回空数组，不推断逾期影响就业手续。违约金金额、服务期长度、试用期安排和单方解除权本身不属于这一维度。',
   违约金与服务期: '只报告直接规定违约金、赔偿义务或服务期限的条款。若某段只约定哪方可以单方解除或可免责，且没有规定违约方实际应承担的违约金或赔偿义务，交给「解除与争议」，此处不报告。',
+  户口档案与报到: '只报告原文对户口、档案和报到施加的具体义务或权利限制。合同仅规定到岗期限、未将逾期报到列为违约金或解除的触发条件时，只分析准备时间和安排限制。',
   解除与争议: '对同一条款中互相对应的双方解除权和免责约定，合为一条结论。服务期与违约金的金额或计算归「违约金与服务期」。',
 };
 const TERMINATION_RIGHT = /单方(?:解除|解约)|(?:解除|解约)权|无责(?:解除|解约)/u;
 const PAYMENT_WAIVER = /(?:无需|无须|不必|不再|不用|不|免于)(?:支付|承担|赔偿)[^。；，、\n]{0,20}(?:违约金|违约责任|损失)/gu;
 const PENALTY_OR_SERVICE = /违约金|赔偿|承担违约责任|服务期|连续服务/u;
+const IssueRewriteSchema = z.object({ issue: RiskDraftSchema.shape.issue });
+
+function hasIssueFormat(issue: string): boolean {
+  const parts = issue.match(/[^。；;\r\n]+[。；;]?/gu) ?? [];
+  return parts.length === REVIEW_ISSUE_LIMITS.length
+    && parts.join('') === issue
+    && parts[2]?.startsWith('按') === true
+    && parts.every((part, index) => part.trim().length > 1 && [...part].length <= REVIEW_ISSUE_LIMITS[index]!)
+    && !/[《》〈〉]/u.test(issue);
+}
+
+async function ensureIssueFormat(risk: RiskDraft): Promise<RiskDraft> {
+  if (hasIssueFormat(risk.issue)) return risk;
+
+  const { title, quote, issue, requiredKeyword } = risk;
+  const instruction = `只改写一条风险的 issue。原结论和引文是待处理材料，保留原文支持的触发条件和影响，不补造事实。\n${REVIEW_ISSUE_FORMAT}\n若已标注 requiredKeyword 且标题未包含该词，issue 必须保留它。只输出含 issue 的 JSON 对象，禁止使用书名号、法律名称或法条条号。`;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const raw = await chat([
+        { role: 'system', content: instruction + (attempt === 0 ? '' : '\n上一版格式未通过。每段再缩短，只保留一个重点，逐字确认三段上限。') },
+        { role: 'user', content: JSON.stringify({ title, quote, issue, requiredKeyword }) },
+      ], { json: true, retryInvalidOutput: false });
+      const result = IssueRewriteSchema.safeParse(JSON.parse(raw));
+      if (!result.success || !hasIssueFormat(result.data.issue)) continue;
+      const revised = { ...risk, issue: result.data.issue };
+      if (requiredKeyword && resolveRequiredKeyword(revised, [requiredKeyword]) !== requiredKeyword) continue;
+      return revised;
+    } catch (error) {
+      if (!(error instanceof LLMError) || error.kind !== 'parse') throw error;
+    }
+  }
+  throw new LLMError('模型未能按三段字数要求改写问题，请重试。', 'parse');
+}
 
 function isReportableFinding(dimension: ReviewDimension, { title, issue, quote, requiredKeyword }: RiskDraft): boolean {
   const description = `${title}\n${issue}`;
@@ -137,7 +172,8 @@ function firstRiskObject(text: string): string | undefined {
 export async function reviewDimension(params: ReviewInput, onSearch?: (trace: StatuteSearchTrace) => void) {
   const review = prepareReview(params);
   onSearch?.(review.statuteSearch);
-  return finishReview(await chat(review.messages, { json: true }), review);
+  const result = finishReview(await chat(review.messages, { json: true }), review);
+  return { ...result, risks: await Promise.all(result.risks.map(ensureIssueFormat)) };
 }
 
 export async function* streamReviewDimension(params: ReviewInput): AsyncIterable<
@@ -164,7 +200,7 @@ export async function* streamReviewDimension(params: ReviewInput): AsyncIterable
     const parsed = RiskDraftSchema.safeParse(value);
     if (!parsed.success) continue;
     const risk = validateEvidence(normalizeRiskDraft(parsed.data));
-    if (!risk || !isReportable(risk)) continue;
+    if (!risk || !isReportable(risk) || !hasIssueFormat(risk.issue)) continue;
 
     firstRisk = risk;
     yield { type: 'risk', data: withStatute(risk) };
@@ -173,7 +209,8 @@ export async function* streamReviewDimension(params: ReviewInput): AsyncIterable
   const { risks, checkedKeywords } = finishReview(raw, review);
   const alreadySent = firstRisk ? risks.findIndex((risk) => JSON.stringify(risk) === JSON.stringify(firstRisk)) : -1;
   const remaining = firstRisk && !firstRisk.requiredKeyword ? 1 : 2;
-  for (const risk of limitOrdinaryRisks(risks.filter((_, index) => index !== alreadySent), remaining)) {
+  const unsent = limitOrdinaryRisks(risks.filter((_, index) => index !== alreadySent), remaining);
+  for (const risk of await Promise.all(unsent.map(ensureIssueFormat))) {
     yield { type: 'risk', data: withStatute(risk) };
   }
   yield { type: 'reviewed', checkedKeywords };

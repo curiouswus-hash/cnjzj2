@@ -1,0 +1,13 @@
+{
+  "file": "岗位实习协议_评测版.pdf",
+  "contractType": "internship",
+  "source": {
+    "title": "珠海城市职业技术学院转载的岗位实习三方协议示范文本",
+    "url": "https://dept.zhcpt.edu.cn/jwc/info/2049/13631.htm"
+  },
+  "groundTruth": [
+    { "point": "加班不计报酬", "keywords": ["加班", "不另付报酬"], "level": "high" },
+    { "point": "全部实习成果无偿归单位", "keywords": ["成果", "无偿归乙方"], "level": "high" },
+    { "point": "实习单位可随时终止且无需通知", "keywords": ["随时终止", "无需提前通知"], "level": "high" }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "file": "三方协议_四川版_已填.pdf",
+  "contractType": "tripartite",
+  "groundTruth": [
+    { "point": "违约金五万元", "keywords": ["违约金", "伍万元"], "level": "high" },
+    { "point": "服务期五年", "keywords": ["服务期", "五年"], "level": "high" },
+    { "point": "试用期六个月", "keywords": ["试用期", "六个月"], "level": "medium" },
+    { "point": "单方解除不对等", "keywords": ["单方解除", "仅约束"], "level": "high" }
+  ]
+}

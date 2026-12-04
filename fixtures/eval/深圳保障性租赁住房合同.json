@@ -1,0 +1,9 @@
+{
+  "file": "深圳保障性租赁住房合同.pdf",
+  "contractType": "lease",
+  "source": {
+    "title": "深圳市住房和建设局发布的保障性租赁住房合同示范文本",
+    "url": "https://zjj.sz.gov.cn/ztfw/zfbz/zlxzzx/content/post_10814636.html"
+  },
+  "groundTruth": []
+}
