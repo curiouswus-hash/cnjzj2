@@ -8,11 +8,16 @@ const ReviewBaseSchema = z.object({
   fullText: z.string().refine((text) => text.trim().length > 0),
   contractType: ContractTypeSchema,
 });
-const ReviewDimensionSchema = z.object({ name: z.string().trim().min(1), reason: z.string().trim().min(1) });
+const DimensionIdSchema = z.string().trim().min(1);
+const ReviewDimensionSchema = z.object({
+  id: DimensionIdSchema.optional(),
+  name: z.string().trim().min(1),
+  reason: z.string().trim().min(1),
+});
 const ReviewRequestSchema = z.union([
   ReviewBaseSchema.extend({ dimension: ReviewDimensionSchema, requiredKeyword: z.string().trim().min(1).optional() }),
   ReviewBaseSchema.extend({
-    dimensions: z.array(ReviewDimensionSchema.extend({ id: z.string().trim().min(1) }))
+    dimensions: z.array(ReviewDimensionSchema.extend({ id: DimensionIdSchema }))
       .length(5)
       .refine((dimensions) => new Set(dimensions.map(({ id }) => id)).size === dimensions.length),
   }),

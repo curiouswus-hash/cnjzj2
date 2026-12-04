@@ -23,26 +23,64 @@ type Props = {
   activeRange: RiskItem['quoteRange'];
   previewRanges: NonNullable<RiskItem['quoteRange']>[];
   extractScale: number;
+  viewportWidth: number | null;
+  visible: boolean;
   className?: string;
   debug?: boolean;
 };
 
 const skeletonClass = 'animate-pulse bg-risk-info-bg motion-reduce:animate-none';
+const MOBILE_PREVIEW_PAGES = 6;
+const DESKTOP_PREVIEW_PAGES = 12;
 
-const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBuffer, blocks, activeRange, previewRanges, extractScale, className, debug }, ref) {
+function scrollToTextBlock(container: HTMLElement | null, blockId: string, revealViewer = false) {
+  if (!container) return false;
+  if (revealViewer) container.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const target = container.querySelector(`[data-text-block-id="${CSS.escape(blockId)}"]`);
+  if (!target) return false;
+
+  if (container.scrollHeight <= container.clientHeight) {
+    if (revealViewer) target.scrollIntoView({ block: 'center', inline: 'nearest' });
+    return true;
+  }
+
+  const viewport = container.getBoundingClientRect();
+  const block = target.getBoundingClientRect();
+  container.scrollBy({
+    top: block.top - viewport.top + (block.height - viewport.height) / 2,
+    left: block.left - viewport.left + (block.width - viewport.width) / 2,
+  });
+  return true;
+}
+
+const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
+  { fileBuffer, blocks, activeRange, previewRanges, extractScale, viewportWidth, visible, className, debug },
+  ref,
+) {
   const containerRef = useRef<HTMLElement>(null);
+  const locatedRange = useRef<RiskItem['quoteRange']>(null);
   const textLayersRef = useRef(new Map<HTMLDivElement, TextLayerRenderTask>());
   const [containerWidth, setContainerWidth] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [progress, setProgress] = useState<RenderProgress>();
-  const result = usePdfDocument(fileBuffer, attempt);
+  const mobilePreview = viewportWidth !== null && viewportWidth < 900;
+  const fitEachPage = viewportWidth !== null && viewportWidth <= 900;
+  const pageLimit = viewportWidth === null ? null : mobilePreview ? MOBILE_PREVIEW_PAGES : DESKTOP_PREVIEW_PAGES;
+  const result = usePdfDocument(fileBuffer, attempt, pageLimit);
   const pdf = result?.status === 'ready' ? result : null;
-  const scale = pdf && containerWidth > 0 ? Math.min(2, containerWidth / pdf.baseWidth) : null;
-  const viewports = useMemo(() => pdf && scale !== null ? pdf.pages.map((page) => page.getViewport({ scale })) : [], [pdf, scale]);
-  const scaleRatio = scale === null ? 1 : scale / extractScale;
+  const viewports = useMemo(() => {
+    if (!pdf || containerWidth <= 0) return [];
+    return pdf.pages.map((page) => {
+      const width = fitEachPage ? page.getViewport({ scale: 1 }).width : pdf.baseWidth;
+      return page.getViewport({ scale: Math.min(2, containerWidth / width) });
+    });
+  }, [pdf, containerWidth, fitEachPage]);
   const currentProgress = progress?.viewports === viewports ? progress : undefined;
   const error = result?.status === 'error' ? result.message : currentProgress?.error;
   const renderedCount = currentProgress?.count ?? 0;
+  const previewLimited = pdf && pdf.pageCount > viewports.length;
+  const selectedBlock = activeRange && blocks.find(({ charStart, charEnd }) => charStart < activeRange.end && charEnd > activeRange.start);
+  const selectedPage = selectedBlock?.page;
 
   useImperativeHandle(ref, () => ({
     scrollToPage(page) {
@@ -50,24 +88,14 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBu
       containerRef.current?.querySelector(`[data-page-number="${page}"]`)?.scrollIntoView({ block: 'start', inline: 'nearest' });
     },
     scrollToBlock(blockId, revealViewer = false) {
-      const container = containerRef.current;
-      const target = container?.querySelector(`[data-text-block-id="${CSS.escape(blockId)}"]`);
-      if (!container || !target) return;
-      if (revealViewer) container.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-
-      if (container.scrollHeight <= container.clientHeight) {
-        if (revealViewer) target.scrollIntoView({ block: 'center', inline: 'nearest' });
-        return;
-      }
-
-      const viewport = container.getBoundingClientRect();
-      const block = target.getBoundingClientRect();
-      container.scrollBy({
-        top: block.top - viewport.top + (block.height - viewport.height) / 2,
-        left: block.left - viewport.left + (block.width - viewport.width) / 2,
-      });
+      if (visible) scrollToTextBlock(containerRef.current, blockId, revealViewer);
     },
-  }), []);
+  }), [visible]);
+
+  useLayoutEffect(() => {
+    if (!visible || !activeRange || locatedRange.current === activeRange || !selectedBlock || selectedBlock.page > viewports.length) return;
+    if (scrollToTextBlock(containerRef.current, selectedBlock.id, !fitEachPage)) locatedRange.current = activeRange;
+  }, [activeRange, fitEachPage, selectedBlock, viewports, visible]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -152,7 +180,7 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBu
   }, [fileBuffer, pdf, viewports]);
 
   return (
-    <section ref={containerRef} aria-label="PDF 预览" className={`w-full min-w-0 overflow-x-auto px-2 pb-3 pt-2 ${className ?? ''}`}>
+    <section ref={containerRef} aria-label="PDF 预览" tabIndex={fitEachPage && visible ? 0 : undefined} className={`w-full min-w-0 overflow-auto px-2 pb-3 pt-2 mobile:overflow-x-hidden mobile:overscroll-contain ${className ?? ''}`}>
       {error ? (
         <div className="rounded-surface border border-border bg-surface px-5 py-8 text-center">
           <p role="alert" className="font-semibold text-risk-high">{error}</p>
@@ -173,6 +201,12 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBu
         </div>
       ) : (
         <>
+          {mobilePreview && previewLimited && (
+            <p role="status" className="sticky top-0 z-20 mb-2 rounded-control border border-border bg-surface px-2 py-1 text-center text-auxiliary text-risk-info">
+              移动端仅预览前 6 页，完整审查不受影响
+              {selectedPage && selectedPage > viewports.length && <span className="block">所选原文位于第 {selectedPage} 页。</span>}
+            </p>
+          )}
           <div aria-busy={renderedCount < viewports.length} className="mx-auto flex w-max flex-col items-center gap-[18px]">
             {viewports.map((viewport, index) => (
               <div
@@ -191,14 +225,14 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ fileBu
                   page={index + 1}
                   activeRange={activeRange}
                   previewRanges={previewRanges}
-                  scaleRatio={scaleRatio}
+                  scaleRatio={viewport.scale / extractScale}
                   debug={debug}
                 />
                 {index >= renderedCount && <div aria-hidden="true" className={`absolute inset-0 ${skeletonClass}`} />}
               </div>
             ))}
           </div>
-          {pdf && pdf.pageCount > viewports.length && (
+          {!mobilePreview && previewLimited && (
             <p className="mt-4 text-center text-auxiliary text-risk-info">仅预览前 {viewports.length} 页，共 {pdf.pageCount} 页。</p>
           )}
         </>

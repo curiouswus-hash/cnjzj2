@@ -17,6 +17,9 @@ export default {
       surface: '12px',
     },
     extend: {
+      screens: {
+        mobile: { max: '900px' },
+      },
       colors: {
         primary: '#534AB7',
         'primary-dark': '#3C3489',

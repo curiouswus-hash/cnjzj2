@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { formatChallengeAuditMessage } from '@/lib/challenge';
-import { ContractTypeSchema, RiskItemSchema } from '@/lib/llm/schema';
+import { ContractTypeSchema, normalizeRiskDraft, RiskItemSchema } from '@/lib/llm/schema';
 import type { AuditEntry, ReviewFile, ReviewPlanWithProgress, RiskItem, TextBlock } from '@/lib/types';
 import { reviewCacheKey } from './review-document';
 
@@ -92,7 +92,7 @@ export function readReviewSnapshot(file: ReviewFile): ReviewSnapshot | null {
     if (raw === null) return null;
     const result = reviewSnapshotSchema.safeParse(JSON.parse(raw));
     if (result.success && result.data.fileName === file.fileName && result.data.fileSize === file.fileBuffer.byteLength) {
-      return { ...result.data, auditLog: restoreLegacyAuditLog(result.data) };
+      return { ...result.data, risks: result.data.risks.map(normalizeRiskDraft), auditLog: restoreLegacyAuditLog(result.data) };
     }
   } catch {
     // An unreadable snapshot is treated as a cache miss.

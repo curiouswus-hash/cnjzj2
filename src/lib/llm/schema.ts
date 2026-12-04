@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { maxChallengeCount, normalizeChallengeText } from '@/lib/challenge';
-import type { ReviewPlan } from '@/lib/types';
+import type { ReviewPlan, RiskItem } from '@/lib/types';
 
 export const RiskDraftSchema = z.object({
   level: z.enum(['high', 'medium', 'info']),
@@ -8,7 +8,6 @@ export const RiskDraftSchema = z.object({
   quote: z.string().min(6).max(300),
   issue: z.string().min(10).max(200),
   advice: z.string().min(10).max(200),
-  confidence: z.enum(['high', 'medium', 'low']),
   statuteId: z.string().nullable(),
   requiredKeyword: z.string().trim().min(1).nullish().transform((keyword) => keyword ?? undefined),
 });
@@ -48,6 +47,7 @@ export const RiskItemSchema = RiskDraftSchema.omit({ statuteId: true }).extend({
   quoteRange: z.object({ start: z.int().nonnegative(), end: z.int().positive() })
     .refine(({ start, end }) => start < end)
     .nullable(),
+  confidence: z.enum(['high', 'medium', 'low']),
   statute: StatuteSchema.nullable(),
   status: z.enum(['proposed', 'challenged', 'upheld', 'retracted']),
   challengeCount: z.int().nonnegative().default(0),
@@ -76,11 +76,17 @@ export type ReviewResult = z.infer<typeof ReviewResultSchema>;
 export type PlanDraft = z.infer<typeof PlanSchema>;
 export type ChallengeResult = z.infer<typeof ChallengeResultSchema>;
 
-export function normalizeRiskDraft(draft: RiskDraft): RiskDraft {
-  return {
-    ...draft,
-    confidence: draft.statuteId === null ? 'low' : draft.confidence,
-  };
+type RiskDraftEvidence = Pick<RiskItem, 'quoteRange'> &
+  Partial<Pick<RiskItem, 'dimensionId' | 'statute' | 'review'>> &
+  { statuteId?: string | null };
+
+export function normalizeRiskDraft<T extends RiskDraftEvidence>(draft: T): Omit<T, 'confidence'> & Pick<RiskItem, 'confidence'> {
+  const { quoteRange, statuteId, statute, review, dimensionId } = draft;
+  const evidence = (quoteRange ? 2 : 0)
+    + (statuteId || statute || review?.newStatute ? 1 : 0)
+    + (dimensionId === 'selfcheck' ? 1 : 0);
+  const confidence = evidence >= 3 ? 'high' : evidence === 2 ? 'medium' : 'low';
+  return { ...draft, confidence };
 }
 
 export function toReviewPlan(draft: PlanDraft): ReviewPlan {
@@ -110,10 +116,7 @@ export function parseRiskResult(raw: string): { ok: true; data: ReviewResult } |
 
   const result = ReviewResultSchema.safeParse(value);
   if (result.success) {
-    return {
-      ok: true,
-      data: { ...result.data, risks: result.data.risks.map(normalizeRiskDraft) },
-    };
+    return { ok: true, data: result.data };
   }
 
   const error = result.error.issues.map(({ path, message }) => {

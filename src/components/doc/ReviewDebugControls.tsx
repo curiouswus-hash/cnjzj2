@@ -22,9 +22,9 @@ export default function ReviewDebugControls({ doc, showBlocks, onShowBlocksChang
   ];
 
   return (
-    <section aria-label="调试工具" className="mb-3 rounded-surface border border-border bg-surface p-3 text-auxiliary">
+    <section aria-label="调试工具" className="mb-3 rounded-surface border border-border bg-surface p-3 text-auxiliary mobile:max-h-[25dvh] mobile:shrink-0 mobile:overflow-y-auto">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <label className="flex items-center gap-1.5">
+        <label className="flex items-center gap-1.5 mobile:min-h-11">
           <input type="checkbox" checked={showBlocks} onChange={(event) => onShowBlocksChange(event.target.checked)} className="accent-primary" />
           显示全部文字块
         </label>

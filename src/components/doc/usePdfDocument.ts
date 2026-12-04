@@ -1,8 +1,6 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import { useEffect, useState } from 'react';
 
-const MAX_PREVIEW_PAGES = 12;
-
 export const INVALID_PDF_MESSAGE = '文件已损坏或不是有效的 PDF';
 
 type PdfLoadResult =
@@ -27,10 +25,12 @@ export function cancelPdfRenders(tasks: Set<RenderTask>) {
   tasks.clear();
 }
 
-export function usePdfDocument(fileBuffer: ArrayBuffer, attempt: number) {
-  const [result, setResult] = useState<{ fileBuffer: ArrayBuffer; attempt: number; value: PdfLoadResult }>();
+export function usePdfDocument(fileBuffer: ArrayBuffer, attempt: number, pageLimit: number | null) {
+  const [result, setResult] = useState<{ fileBuffer: ArrayBuffer; attempt: number; pageLimit: number; value: PdfLoadResult }>();
 
   useEffect(() => {
+    if (pageLimit === null) return;
+    const limit = pageLimit;
     let disposed = false;
     let loadingTask: PDFDocumentLoadingTask | undefined;
     let pdf: PDFDocumentProxy | undefined;
@@ -57,7 +57,7 @@ export function usePdfDocument(fileBuffer: ArrayBuffer, attempt: number) {
 
         const pageCount = pdf.numPages;
         const pages: PDFPageProxy[] = [];
-        for (let number = 1; number <= Math.min(pageCount, MAX_PREVIEW_PAGES); number += 1) {
+        for (let number = 1; number <= Math.min(pageCount, limit); number += 1) {
           pages.push(await pdf.getPage(number));
           if (disposed) return;
         }
@@ -67,12 +67,13 @@ export function usePdfDocument(fileBuffer: ArrayBuffer, attempt: number) {
         setResult({
           fileBuffer,
           attempt,
+          pageLimit: limit,
           value: { status: 'ready', pages, pageCount, baseWidth, renderTasks, textReadSignal: textReadController.signal },
         });
       } catch (error) {
         if (disposed) return;
         releaseDocument();
-        setResult({ fileBuffer, attempt, value: { status: 'error', message: getPdfErrorMessage(error) } });
+        setResult({ fileBuffer, attempt, pageLimit: limit, value: { status: 'error', message: getPdfErrorMessage(error) } });
       }
     }
 
@@ -81,7 +82,7 @@ export function usePdfDocument(fileBuffer: ArrayBuffer, attempt: number) {
       disposed = true;
       releaseDocument();
     };
-  }, [fileBuffer, attempt]);
+  }, [fileBuffer, attempt, pageLimit]);
 
-  return result?.fileBuffer === fileBuffer && result.attempt === attempt ? result.value : null;
+  return result?.fileBuffer === fileBuffer && result.attempt === attempt && result.pageLimit === pageLimit ? result.value : null;
 }

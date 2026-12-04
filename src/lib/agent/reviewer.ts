@@ -9,8 +9,9 @@ import { REVIEWER_PROMPT, REVIEW_ISSUE_FORMAT, REVIEW_ISSUE_LIMITS } from './pro
 import { findMissingKeywords, findRequiredClauses, findUnreviewedKeywords, resolveRequiredKeyword } from './required-clauses';
 import { compareRiskPriority, summarizeRisks } from './risk-summary';
 
-type ReviewDimension = Pick<Dimension, 'name' | 'reason'>;
+type ReviewDimension = Pick<Dimension, 'name' | 'reason'> & Partial<Pick<Dimension, 'id'>>;
 type ReviewInput = { fullText: string; contractType: ContractType; dimension: ReviewDimension; requiredKeyword?: string };
+type ReviewedDraft = RiskDraft & Pick<RiskItem, 'confidence'> & { quoteRange: NonNullable<RiskItem['quoteRange']> };
 
 const FORM_STATUS = /未(?:完整)?填(?:写|报|列)?|填(?:写|报|列)(?:不完整|不全|不齐)|漏填|空白栏|栏(?:位|目)?留空|(?:签章|签字|签名|盖章)(?:不齐|不全|缺失|空缺)|(?:未见|缺少)(?:签章|签字|签名|盖章)|未(?:签章|签字|签名|盖章)/u;
 const EDITORIAL_CHECK = /表述规范|表述不规范|格式(?:建议|不规范)|联系方式(?:需|待)?(?:核实|核验)|(?:核实|核验)联系方式/u;
@@ -39,7 +40,7 @@ function hasIssueFormat(issue: string): boolean {
     && !/[《》〈〉]/u.test(issue);
 }
 
-async function ensureIssueFormat(risk: RiskDraft): Promise<RiskDraft> {
+async function ensureIssueFormat(risk: ReviewedDraft): Promise<ReviewedDraft> {
   if (hasIssueFormat(risk.issue)) return risk;
 
   const { title, quote, issue, requiredKeyword } = risk;
@@ -90,17 +91,26 @@ function prepareReview({ fullText, contractType, dimension, requiredKeyword }: R
   const statuteCandidates = [...statutes].map(([id, { code, article, text }]) => ({ id, code, article, text }));
   const compactText = buildCompactMap(contractText);
 
-  function validateEvidence(risk: RiskDraft): RiskDraft | null {
+  function validateEvidence(risk: RiskDraft): ReviewedDraft | null {
     let { quote, statuteId } = risk;
     if (!quote.trim()) return null;
-    if (!contractText.includes(quote)) {
+    let start = contractText.indexOf(quote);
+    if (start < 0) {
       const range = locateCompactQuote(compactText, quote.replace(/\s+/g, ''));
       if (!range) return null;
+      start = range.start;
       quote = contractText.slice(range.start, range.end);
       if (!RiskDraftSchema.shape.quote.safeParse(quote).success) return null;
     }
     if (statuteId !== null && !statutes.has(statuteId)) statuteId = null;
-    return normalizeRiskDraft({ ...risk, quote, statuteId, requiredKeyword: resolveRequiredKeyword({ ...risk, quote }, requiredKeywords) });
+    return normalizeRiskDraft({
+      ...risk,
+      quote,
+      quoteRange: { start, end: start + quote.length },
+      statuteId,
+      dimensionId: dimension.id,
+      requiredKeyword: resolveRequiredKeyword({ ...risk, quote }, requiredKeywords),
+    });
   }
 
   const messages = [
@@ -127,7 +137,7 @@ function prepareReview({ fullText, contractType, dimension, requiredKeyword }: R
   return { messages: [...messages], statutes, statuteSearch, validateEvidence, isReportable, requiredKeywords };
 }
 
-function limitOrdinaryRisks(risks: RiskDraft[], limit = 2): RiskDraft[] {
+function limitOrdinaryRisks(risks: ReviewedDraft[], limit = 2): ReviewedDraft[] {
   let ordinaryCount = 0;
   return risks.filter((risk) => risk.requiredKeyword || ordinaryCount++ < limit);
 }
@@ -177,17 +187,17 @@ export async function reviewDimension(params: ReviewInput, onSearch?: (trace: St
 }
 
 export async function* streamReviewDimension(params: ReviewInput): AsyncIterable<
-  { type: 'risk'; data: RiskDraft & { statute: Statute | null } }
+  { type: 'risk'; data: ReviewedDraft & { statute: Statute | null } }
   | Extract<StreamEvent, { type: 'reviewed' | 'statute-search' }>
 > {
   const review = prepareReview(params);
   const { messages, statutes, statuteSearch, validateEvidence, isReportable } = review;
   yield { type: 'statute-search', ...statuteSearch };
 
-  const withStatute = (risk: RiskDraft) => ({ ...risk, statute: statutes.get(risk.statuteId ?? '') ?? null });
+  const withStatute = (risk: ReviewedDraft) => ({ ...risk, statute: statutes.get(risk.statuteId ?? '') ?? null });
   let raw = '';
   let foundFirstObject = false;
-  let firstRisk: RiskDraft | null = null;
+  let firstRisk: ReviewedDraft | null = null;
 
   for await (const chunk of chatStream(messages, { json: true })) {
     raw += chunk;
@@ -199,7 +209,7 @@ export async function* streamReviewDimension(params: ReviewInput): AsyncIterable
     try { value = JSON.parse(object); } catch { continue; }
     const parsed = RiskDraftSchema.safeParse(value);
     if (!parsed.success) continue;
-    const risk = validateEvidence(normalizeRiskDraft(parsed.data));
+    const risk = validateEvidence(parsed.data);
     if (!risk || !isReportable(risk) || !hasIssueFormat(risk.issue)) continue;
 
     firstRisk = risk;
@@ -221,12 +231,12 @@ export async function reviewContract(params: {
   contractType: ContractType;
   dimensions: Pick<Dimension, 'id' | 'name' | 'reason'>[];
 }, onSearch?: (trace: StatuteSearchTrace) => void): Promise<{
-  risks: (RiskDraft & Pick<RiskItem, 'dimensionId' | 'quoteRange'>)[];
+  risks: (ReviewedDraft & Pick<RiskItem, 'dimensionId'>)[];
   errors: { dimensionName: string; cause: unknown }[];
   checkedDimensions: { dimensionId: string; checkedKeywords: string[] }[];
 }> {
   const { fullText, contractType, dimensions } = params;
-  const risks: (RiskDraft & Pick<RiskItem, 'dimensionId' | 'quoteRange'>)[] = [];
+  const risks: (ReviewedDraft & Pick<RiskItem, 'dimensionId'>)[] = [];
   const errors: { dimensionName: string; cause: unknown }[] = [];
   const checkedDimensions: { dimensionId: string; checkedKeywords: string[] }[] = [];
   const requiredClauses = findRequiredClauses(fullText, contractType);
@@ -249,8 +259,7 @@ export async function reviewContract(params: {
         completed = true;
         for (const keyword of result.checkedKeywords) checkedKeywords.add(keyword);
         for (const risk of result.risks) {
-          const start = fullText.indexOf(risk.quote);
-          findings.push({ ...risk, dimensionId: dimension.id, quoteRange: { start, end: start + risk.quote.length } });
+          findings.push({ ...risk, dimensionId: dimension.id });
         }
       } catch (cause) {
         if (!requiredKeyword) errors.push({ dimensionName: dimension.name, cause });

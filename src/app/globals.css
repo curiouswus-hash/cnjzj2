@@ -2,6 +2,15 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+  @screen mobile {
+    :is(button, a[href]) {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
+}
+
 .textLayer {
   position: absolute;
   inset: 0;

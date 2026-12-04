@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import { findMissingKeywords, findRequiredClauses, findUnreviewedKeywords, resolveRequiredKeyword } from '@/lib/agent/required-clauses';
 import { challengeLimitMessage, formatChallengeAuditMessage, maxChallengeCount, normalizeChallengeText } from '@/lib/challenge';
 import { NDJSON_CONTENT_TYPE, parseNdjsonStream } from '@/lib/llm/ndjson';
-import { ChallengeResponseSchema, RiskDraftSchema, type RiskDraft } from '@/lib/llm/schema';
+import { ChallengeResponseSchema, normalizeRiskDraft, RiskDraftSchema, type RiskDraft } from '@/lib/llm/schema';
 import { locateQuote } from '@/lib/pdf/locate';
 import { emptyReview, useReviewStore } from '@/lib/store/review';
 import { clearReviewSnapshot, writeReviewSnapshot } from '@/lib/store/review-cache';
@@ -76,11 +76,13 @@ async function* decodeResponse(body: ReadableStream<Uint8Array>): AsyncIterable<
 }
 
 function toRiskItem(data: RiskDraft & { statute?: Statute | null }, id: string, dimensionId: string, doc: DocIndex): RiskItem {
-  const { level, title, quote, issue, advice, confidence, statute, requiredKeyword } = data;
+  const { level, title, quote, issue, advice, statute, requiredKeyword } = data;
+  const quoteRange = locateQuote(doc, quote, { exactOnly: true });
+  const { confidence } = normalizeRiskDraft({ ...data, quoteRange, dimensionId });
   return {
     id, dimensionId, level, title, quote, issue, advice, confidence, requiredKeyword,
     statute: statute ?? null,
-    quoteRange: locateQuote(doc, quote, { exactOnly: true }),
+    quoteRange,
     status: 'proposed',
     challengeCount: 0,
     challengeHistory: [],
@@ -146,7 +148,7 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
         let reportedChecks: string[] = [];
 
         try {
-          const response = await postJson('/api/review', { fullText, contractType, dimension: { name, reason }, requiredKeyword }, signal, NDJSON_CONTENT_TYPE);
+          const response = await postJson('/api/review', { fullText, contractType, dimension: { id, name, reason }, requiredKeyword }, signal, NDJSON_CONTENT_TYPE);
           if (!response.body) throw new Error('审查响应为空。');
 
           for await (const event of parseNdjsonStream(decodeResponse(response.body))) {
@@ -312,7 +314,9 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
   }
 
   function updateRisk(id: string, update: Partial<RiskItem>) {
-    useReviewStore.setState(({ risks }) => ({ risks: risks.map((risk) => risk.id === id ? { ...risk, ...update } : risk) }));
+    useReviewStore.setState(({ risks }) => ({
+      risks: risks.map((risk) => risk.id === id ? normalizeRiskDraft({ ...risk, ...update }) : risk),
+    }));
   }
 
   return { phase, dimensions, risks, planError, start, submitChallenge };

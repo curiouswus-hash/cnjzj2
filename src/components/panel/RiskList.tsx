@@ -1,6 +1,6 @@
 'use client';
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useReviewStore } from '@/lib/store/review';
 import type { ReviewDimension, RiskItem } from '@/lib/types';
 import RiskCard from './RiskCard';
@@ -20,7 +20,7 @@ const indicatorStyles = {
 
 export type RiskListHandle = {
   locateRisk: (riskId: string) => void;
-  toggleDimensionFocus: (dimensionId: string) => void;
+  focusDimension: (dimensionId: string, toggle: boolean) => void;
 };
 
 type DimensionTarget = { dimensionId: string };
@@ -31,6 +31,8 @@ type Props = {
   risks: RiskItem[];
   activeId: string | null;
   auditExpanded: boolean;
+  mobileLayout: boolean;
+  afterGroups?: ReactNode;
   onLocate: (risk: RiskItem) => void;
   onChallenge: (risk: RiskItem, reason: string) => Promise<void>;
 };
@@ -42,7 +44,7 @@ function compareQuotePosition({ quoteRange: first }: RiskItem, { quoteRange: sec
 }
 
 const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
-  { dimensions, risks, activeId, auditExpanded, onLocate, onChallenge },
+  { dimensions, risks, activeId, auditExpanded, mobileLayout, afterGroups, onLocate, onChallenge },
   ref,
 ) {
   const [collapsedIds, setCollapsedIds] = useState<string[]>([]);
@@ -63,7 +65,7 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
   const uncertainRisks = dimensions.flatMap(({ id, status }) => {
     const group = risksByDimension.get(id);
     if (status !== 'done' || !group) return [];
-    return group.filter(({ confidence, statute }) => confidence === 'low' || statute === null).sort(compareQuotePosition);
+    return group.filter(({ confidence, quoteRange, level }) => confidence === 'low' && quoteRange === null && level !== 'high');
   });
 
   const showRisk = useCallback(({ id, dimensionId }: RiskItem, source: RiskTarget['source']) => {
@@ -77,9 +79,9 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
       const risk = risks.find(({ id }) => id === riskId);
       if (risk) showRisk(risk, 'audit');
     },
-    toggleDimensionFocus(dimensionId) {
+    focusDimension(dimensionId, toggle) {
       const { focusedDimensionId, setFocusedDimensionId } = useReviewStore.getState();
-      if ((pendingDimension.current?.dimensionId ?? focusedDimensionId) === dimensionId) {
+      if (toggle && (pendingDimension.current?.dimensionId ?? focusedDimensionId) === dimensionId) {
         pendingDimension.current = null;
         setDimensionTarget(null);
         setFocusedDimensionId(null);
@@ -106,9 +108,10 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
       const header = group?.querySelector('header');
       if (!group || !header) return;
 
-      // The section starts at the header's original position even while the header is sticky.
-      // The desktop scrollport already starts below the challenge hint.
-      group.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      // The section marks the header's original position while the header is sticky.
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      group.scrollIntoView({ block: 'start', inline: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+      if (mobileLayout) header.querySelector('button')?.focus({ preventScroll: true });
       const previousHighlight = dimensionHighlight.current;
       dimensionHighlight.current = header.animate({
         backgroundColor: ['var(--dimension-surface)', 'var(--dimension-highlight)', 'var(--dimension-surface)'],
@@ -117,7 +120,7 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
       previousHighlight?.cancel();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [dimensionTarget]);
+  }, [dimensionTarget, mobileLayout]);
 
   useEffect(() => () => dimensionHighlight.current?.cancel(), []);
 
@@ -129,7 +132,7 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
       const card = document.getElementById(`risk-${riskId}`);
       if (!card) return;
       const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-      if (source === 'uncertainty') card.focus({ preventScroll: true });
+      if (source === 'uncertainty' || window.innerWidth <= 900) card.focus({ preventScroll: true });
       card.scrollIntoView({ block: 'start', inline: 'nearest', behavior });
       setHighlightedRisk(riskTarget);
       timer = window.setTimeout(() => setHighlightedRisk(null), riskHighlight[source].duration);
@@ -140,34 +143,38 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
     };
   }, [riskTarget]);
 
+  const uncertaintyHeading = uncertainRisks.some(({ statute, review }) => statute || review?.newStatute)
+    ? '以下结论未能定位原文，建议人工核对'
+    : '以下结论缺少法条依据，建议人工核对';
+  const uncertainty = uncertainRisks.length > 0 && (
+    <section
+      aria-labelledby="uncertain-risks-title"
+      className="mx-3 mb-2.5 mt-1 rounded-control border border-l-[3px] border-border border-l-ink3 bg-quote px-3 py-2.5 text-risk-info mobile:mt-3"
+    >
+      <h3 id="uncertain-risks-title" className="text-body font-semibold">{uncertaintyHeading}</h3>
+      <ul className="mt-1.5 divide-y divide-border">
+        {uncertainRisks.map((risk) => (
+          <li key={risk.id} className="flex min-h-8 items-center gap-2 py-0.5">
+            <span title={risk.title} className="min-w-0 flex-1 truncate text-auxiliary">{risk.title}</span>
+            <button
+              type="button"
+              aria-label={`查看「${risk.title}」`}
+              aria-controls={`risk-group-${risk.dimensionId}`}
+              onClick={() => showRisk(risk, 'uncertainty')}
+              className="shrink-0 rounded-control border border-border px-2.5 py-0.5 text-auxiliary font-medium hover:bg-page hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink3"
+            >
+              查看
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+
   return (
-    <div aria-live="polite" className={`min-h-0 flex-1 lg:min-h-24 lg:overflow-y-auto lg:[scrollbar-gutter:stable] ${auditExpanded ? 'pb-[200px]' : 'pb-[44px]'}`}>
-      {uncertainRisks.length > 0 && (
-        <section
-          aria-labelledby="uncertain-risks-title"
-          className="mx-3 mb-2.5 mt-1 rounded-control border border-l-[3px] border-border border-l-ink3 bg-quote px-3 py-2.5 text-risk-info"
-        >
-          <h3 id="uncertain-risks-title" className="text-body font-semibold">这几处我没有把握</h3>
-          <p className="mt-0.5 text-auxiliary">建议你自己确认，或找懂的人问一下</p>
-          <ul className="mt-1.5 divide-y divide-border">
-            {uncertainRisks.map((risk) => (
-              <li key={risk.id} className="flex min-h-8 items-center gap-2 py-0.5">
-                <span title={risk.title} className="min-w-0 flex-1 truncate text-auxiliary">{risk.title}</span>
-                <button
-                  type="button"
-                  aria-label={`查看「${risk.title}」`}
-                  aria-controls={`risk-group-${risk.dimensionId}`}
-                  onClick={() => showRisk(risk, 'uncertainty')}
-                  className="shrink-0 rounded-control border border-border px-2.5 py-0.5 text-auxiliary font-medium hover:bg-page hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink3"
-                >
-                  查看
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {dimensions.map(({ id, name, status }) => {
+    <div aria-live="polite" className={`min-h-24 flex-1 overflow-y-auto [scrollbar-gutter:stable] mobile:min-h-0 mobile:flex-none mobile:overflow-visible mobile:pb-3 ${auditExpanded ? 'pb-[200px]' : 'pb-[44px]'}`}>
+      {!mobileLayout && uncertainty}
+      {dimensions.map(({ id, name, status, checkedKeywordCount, missingKeywords, error }) => {
         const group = risksByDimension.get(id) ?? [];
         const expanded = !collapsedIds.includes(id);
         const done = status === 'done';
@@ -178,8 +185,8 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
         const contentId = `risk-group-${id}`;
 
         return (
-          <section key={id} id={`risk-dimension-${id}`} data-dimension-id={id} data-dimension-status={status} className="scroll-mt-14 lg:scroll-mt-0">
-            <header className="sticky top-0 z-10 h-9 scroll-mt-14 border-b border-border bg-surface hover:bg-primary-light [--dimension-surface:theme(colors.surface)] [--dimension-highlight:theme(colors.primary-light)]">
+          <section key={id} id={`risk-dimension-${id}`} data-dimension-id={id} data-dimension-status={status}>
+            <header className="sticky top-0 z-10 h-9 border-b border-border bg-surface hover:bg-primary-light [--dimension-surface:theme(colors.surface)] [--dimension-highlight:theme(colors.primary-light)] mobile:h-11">
               <button
                 type="button"
                 aria-expanded={expanded}
@@ -187,7 +194,7 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
                 onClick={() => setCollapsedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])}
                 className="flex h-full w-full cursor-pointer items-center gap-2 px-3 text-left text-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
               >
-                <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${indicatorStyles[indicator]}`} />
+                <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-[50%] ${indicatorStyles[indicator]}`} />
                 <span className="truncate text-[13px] font-medium">{name}</span>
                 <span className="sr-only">{stateLabel}</span>
                 {doneWithRisks && <span className="shrink-0 text-[11px] tabular-nums text-ink3">{group.length} 条</span>}
@@ -195,6 +202,10 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
               </button>
             </header>
             <div id={contentId} hidden={!expanded} className="relative z-0">
+              {error && <p className="hidden break-words px-3 pt-2 text-auxiliary text-risk-high mobile:block">{error}</p>}
+              {!!missingKeywords?.length && (
+                <p className="hidden break-words px-3 pt-2 text-auxiliary text-risk-medium mobile:block">可能漏检 · {missingKeywords.join('、')}</p>
+              )}
               {expanded && status === 'running' && (
                 <div aria-hidden="true" className="mx-3 my-2 h-20 animate-pulse space-y-2 rounded-control border border-border bg-page p-3 motion-reduce:animate-none">
                   <div className="h-2.5 w-1/3 rounded-full bg-border" />
@@ -202,7 +213,11 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
                   <div className="h-2 w-3/5 rounded-full bg-border" />
                 </div>
               )}
-              {expanded && doneWithoutRisks && <p className="px-3 py-2 text-auxiliary text-ink3">已检查，未发现明显风险</p>}
+              {expanded && doneWithoutRisks && (
+                <p className="px-3 py-2 text-auxiliary text-ink3">
+                  已检查，{checkedKeywordCount ? <span className="hidden mobile:inline">命中 {checkedKeywordCount} 个必查词，</span> : null}未发现明显风险
+                </p>
+              )}
               {expanded && doneWithRisks && (
                 <ul className="space-y-2.5 px-3 py-2.5">
                   {[...group].sort(compareQuotePosition).map((risk) => (
@@ -228,6 +243,8 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
           </section>
         );
       })}
+      {afterGroups}
+      {mobileLayout && uncertainty}
     </div>
   );
 });
