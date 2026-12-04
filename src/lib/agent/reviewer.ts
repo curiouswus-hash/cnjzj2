@@ -1,13 +1,14 @@
 import { z } from 'zod';
 import type { ContractType, Dimension, RiskItem, Statute, StatuteSearchTrace } from '@/lib/types';
-import { chat, chatStream, LLMError } from '@/lib/llm/client';
+import { chat, chatStream, chatWithTools, LLMError, type ChatMessage } from '@/lib/llm/client';
 import type { StreamEvent } from '@/lib/llm/ndjson';
 import { normalizeRiskDraft, parseRiskResult, RiskDraftSchema, type RiskDraft } from '@/lib/llm/schema';
 import { buildCompactMap, locateCompactQuote } from '@/lib/pdf/quote-match';
 import { getStatuteId, searchStatutes } from '@/lib/rag/statutes';
-import { REVIEWER_PROMPT, REVIEW_ISSUE_FORMAT, REVIEW_ISSUE_LIMITS } from './prompts';
+import { REVIEWER_PROMPT, REVIEW_ISSUE_FORMAT, REVIEW_ISSUE_LIMITS, TOOL_REVIEWER_PROMPT } from './prompts';
 import { findMissingKeywords, findRequiredClauses, findUnreviewedKeywords, resolveRequiredKeyword } from './required-clauses';
 import { compareRiskPriority, summarizeRisks } from './risk-summary';
+import { parseStatuteSearchArgs, runTool, tools } from './tools';
 
 type ReviewDimension = Pick<Dimension, 'name' | 'reason'> & Partial<Pick<Dimension, 'id'>>;
 type ReviewInput = { fullText: string; contractType: ContractType; dimension: ReviewDimension; requiredKeyword?: string };
@@ -23,8 +24,8 @@ const dimensionScope: Partial<Record<string, string>> = {
   主体资格: '只报告正文条款中明确影响签约资格或授权的事实或限制。仅需核对名称、证照、印章、签名或联系人时，返回空数组。生效所需签章属于「协议生效与备案」。',
   协议生效与备案: '只报告原文明示的特殊生效限制，或迟交、迟备案、迟报送会触发的具体不利后果。仅约定双方签字生效、仅规定交回或备案期限的，返回空数组，不推断逾期影响就业手续。违约金金额、服务期长度、试用期安排和单方解除权本身不属于这一维度。',
   违约金与服务期: '只报告直接规定违约金、赔偿义务或服务期限的条款。若某段只约定哪方可以单方解除或可免责，且没有规定违约方实际应承担的违约金或赔偿义务，交给「解除与争议」，此处不报告。',
-  户口档案与报到: '只报告原文对户口、档案和报到施加的具体义务或权利限制。合同仅规定到岗期限、未将逾期报到列为违约金或解除的触发条件时，只分析准备时间和安排限制。',
-  解除与争议: '对同一条款中互相对应的双方解除权和免责约定，合为一条结论。服务期与违约金的金额或计算归「违约金与服务期」。',
+  户口档案与报到: '只报告原文对户口、档案和报到施加的具体义务或权利限制。仅有报到通知、到岗期限、户口迁移安排或不承诺落户时，直接依据原文分析准备时间和安排限制。只有具体约定涉及法定办理义务时才检索该义务。',
+  解除与争议: '只审查解除或争议处理条款中的实质约束。对同一条款中互相对应的双方解除权和免责约定，合为一条结论。原文已经写明双方承担不同的解除义务时，直接按权利义务对等原则报告差异。此类结论只比较合同设定的权利，不调用工具，不判断约定是否有效。只有具体争点涉及法定解除条件时才查询该条件。仅列出可选争议处理途径、未选定其中一种、对应字段填写不明，以上情形直接跳过，不报告风险。',
 };
 const TERMINATION_RIGHT = /单方(?:解除|解约)|(?:解除|解约)权|无责(?:解除|解约)/u;
 const PAYMENT_WAIVER = /(?:无需|无须|不必|不再|不用|不|免于)(?:支付|承担|赔偿)[^。；，、\n]{0,20}(?:违约金|违约责任|损失)/gu;
@@ -84,11 +85,7 @@ function prepareReview({ fullText, contractType, dimension, requiredKeyword }: R
   }
   const contractText = requiredKeywords.length > 0 ? fullText : fullText.slice(0, 8_000);
 
-  const query = [dimension.name, dimension.reason, ...requiredKeywords].join(' ');
-  const matches = searchStatutes(query, contractType, 4);
-  const statutes = new Map(matches.map((statute) => [getStatuteId(statute), statute]));
-  const statuteSearch = { query, count: matches.length };
-  const statuteCandidates = [...statutes].map(([id, { code, article, text }]) => ({ id, code, article, text }));
+  const statutes = new Map<string, Statute>();
   const compactText = buildCompactMap(contractText);
 
   function validateEvidence(risk: RiskDraft): ReviewedDraft | null {
@@ -113,17 +110,42 @@ function prepareReview({ fullText, contractType, dimension, requiredKeyword }: R
     });
   }
 
-  const messages = [
-    { role: 'system', content: REVIEWER_PROMPT },
+  const reviewData = { contractType, dimension, requiredKeyword, requiredKeywords, contractText };
+  const scope = requiredKeyword ? '' : `只审查「${dimension.name}」的常规问题及本次分配的必查项。\n`;
+  const ordinaryScope = !requiredKeyword && dimensionScope[dimension.name];
+  const messages: ChatMessage[] = [
     {
-      role: 'user',
-      content: requiredKeyword
-        ? JSON.stringify({ contractType, dimension, requiredKeyword, requiredKeywords, contractText, statuteCandidates })
-        : `只审查「${dimension.name}」的常规问题及本次分配的必查项。以下范围仅适用于常规问题。\n`
-          + (dimensionScope[dimension.name] ? `${dimensionScope[dimension.name]}\n` : '')
-          + JSON.stringify({ contractType, dimension, requiredKeywords, contractText, statuteCandidates }),
+      role: 'system',
+      content: ordinaryScope ? `${TOOL_REVIEWER_PROMPT}\n\n当前维度「${dimension.name}」的审查与检索范围：${ordinaryScope}` : TOOL_REVIEWER_PROMPT,
     },
-  ] as const;
+    { role: 'user', content: scope + JSON.stringify(reviewData) },
+  ];
+
+  function prepareFallback(): { messages: ChatMessage[]; trace: StatuteSearchTrace } {
+    const query = [dimension.name, dimension.reason, ...requiredKeywords].join(' ');
+    const trace: StatuteSearchTrace = { query, count: 0, fallback: true };
+    statutes.clear();
+    try {
+      for (const statute of searchStatutes(query, contractType, 4)) {
+        statutes.set(getStatuteId(statute), statute);
+      }
+      trace.count = statutes.size;
+    } catch {
+      trace.failed = true;
+    }
+    const statuteCandidates = [...statutes].map(([id, { code, article, text }]) => ({ id, code, article, text }));
+    return {
+      trace,
+      messages: [
+        { role: 'system', content: REVIEWER_PROMPT },
+        {
+          role: 'user',
+          content: scope + (ordinaryScope ? `以下范围仅适用于常规问题。\n${ordinaryScope}\n` : '')
+            + JSON.stringify({ ...reviewData, statuteCandidates }),
+        },
+      ],
+    };
+  }
 
   function isReportable(risk: RiskDraft): boolean {
     if (requiredKeyword && risk.requiredKeyword !== requiredKeyword) return false;
@@ -134,7 +156,7 @@ function prepareReview({ fullText, contractType, dimension, requiredKeyword }: R
     return isReportableFinding(dimension, risk);
   }
 
-  return { messages: [...messages], statutes, statuteSearch, validateEvidence, isReportable, requiredKeywords };
+  return { messages, statutes, prepareFallback, validateEvidence, isReportable, requiredKeywords };
 }
 
 function limitOrdinaryRisks(risks: ReviewedDraft[], limit = 2): ReviewedDraft[] {
@@ -156,6 +178,48 @@ function finishReview(raw: string, { validateEvidence, isReportable, requiredKey
   ));
   const note = result.data.note?.trim() || (risks.length === 0 ? '在该维度未发现可报告的风险。' : undefined);
   return { risks, checkedKeywords, note };
+}
+
+type SearchEvent = Extract<StreamEvent, { type: 'statute-search' }>;
+
+async function* reviewWithTools(
+  review: ReturnType<typeof prepareReview>,
+  contractType: ContractType,
+): AsyncGenerator<SearchEvent, ReturnType<typeof finishReview> | undefined> {
+  const messages = [...review.messages];
+  let hasSuccessfulCall = false;
+  for (let round = 0; round < 3; round += 1) {
+    try {
+      const response = await chatWithTools(messages, tools, { json: true });
+      if (!response.tool_calls?.length) return finishReview(response.content ?? '', review);
+
+      messages.push({ role: 'assistant', content: response.content, tool_calls: response.tool_calls });
+      for (const call of response.tool_calls) {
+        const name = call.type === 'function' ? call.function.name : call.custom.name;
+        const trace: StatuteSearchTrace = { toolName: name, query: '', count: 0 };
+        let content: string;
+        try {
+          if (call.type !== 'function') throw new Error('不支持的工具类型');
+          const args = parseStatuteSearchArgs(JSON.parse(call.function.arguments));
+          trace.query = args.query;
+          content = await runTool(name, { ...args, contractType });
+          const result = JSON.parse(content) as { statutes: (Statute & { id: string })[] };
+          for (const { id, ...statute } of result.statutes) review.statutes.set(id, statute);
+          trace.count = result.statutes.length;
+          hasSuccessfulCall = true;
+        } catch {
+          trace.failed = true;
+          content = JSON.stringify({ error: '法条检索失败', statutes: [] });
+        }
+        messages.push({ role: 'tool', tool_call_id: call.id, content });
+        yield { type: 'statute-search', ...trace };
+      }
+      if (!hasSuccessfulCall) return;
+    } catch {
+      // A provider or output error in tool mode leaves the original review available.
+      return;
+    }
+  }
 }
 
 // The rest of the JSON envelope may still be generating when the first object is complete.
@@ -181,8 +245,20 @@ function firstRiskObject(text: string): string | undefined {
 
 export async function reviewDimension(params: ReviewInput, onSearch?: (trace: StatuteSearchTrace) => void) {
   const review = prepareReview(params);
-  onSearch?.(review.statuteSearch);
-  const result = finishReview(await chat(review.messages, { json: true }), review);
+  const toolReview = reviewWithTools(review, params.contractType);
+  let turn = await toolReview.next();
+  while (!turn.done) {
+    const { type, ...trace } = turn.value;
+    onSearch?.(trace);
+    turn = await toolReview.next();
+  }
+
+  let result = turn.value;
+  if (!result) {
+    const { messages, trace } = review.prepareFallback();
+    onSearch?.(trace);
+    result = finishReview(await chat(messages, { json: true }), review);
+  }
   return { ...result, risks: await Promise.all(result.risks.map(ensureIssueFormat)) };
 }
 
@@ -191,10 +267,20 @@ export async function* streamReviewDimension(params: ReviewInput): AsyncIterable
   | Extract<StreamEvent, { type: 'reviewed' | 'statute-search' }>
 > {
   const review = prepareReview(params);
-  const { messages, statutes, statuteSearch, validateEvidence, isReportable } = review;
-  yield { type: 'statute-search', ...statuteSearch };
-
+  const { statutes, validateEvidence, isReportable } = review;
   const withStatute = (risk: ReviewedDraft) => ({ ...risk, statute: statutes.get(risk.statuteId ?? '') ?? null });
+  const toolResult = yield* reviewWithTools(review, params.contractType);
+  if (toolResult) {
+    for (const risk of await Promise.all(toolResult.risks.map(ensureIssueFormat))) {
+      yield { type: 'risk', data: withStatute(risk) };
+    }
+    yield { type: 'reviewed', checkedKeywords: toolResult.checkedKeywords };
+    return;
+  }
+
+  const { messages, trace } = review.prepareFallback();
+  yield { type: 'statute-search', ...trace };
+
   let raw = '';
   let foundFirstObject = false;
   let firstRisk: ReviewedDraft | null = null;

@@ -119,3 +119,13 @@ test('streams the statute search before the challenge result is available', asyn
   assert.deepEqual((await events.next()).value, { type: 'done' });
   assert.equal((await events.next()).done, true);
 });
+
+test('preserves tool calls and fallback searches for the audit log', async () => {
+  const events = [
+    { type: 'statute-search', toolName: 'searchStatutes', query: '违约金 上限', count: 3 },
+    { type: 'statute-search', toolName: 'searchStatutes', query: '服务期', count: 0, failed: true },
+    { type: 'statute-search', query: '违约金与服务期', count: 0, fallback: true, failed: true },
+    { type: 'done' },
+  ];
+  assert.deepEqual(await collect(events.map((event) => `${JSON.stringify(event)}\n`)), events);
+});

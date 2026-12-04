@@ -25,7 +25,15 @@ function recordAudit(type: AuditEntry['type'], message: string, scope?: AuditSco
   useReviewStore.getState().pushAudit({ at: Date.now(), type, message, ...scope });
 }
 
-function recordStatuteSearch({ query, count }: StatuteSearchTrace, scope: AuditScope) {
+function recordStatuteSearch({ query, count, toolName, fallback, failed }: StatuteSearchTrace, scope: AuditScope) {
+  if (toolName) {
+    recordAudit('tool', `调用 ${toolName}，检索『${query || '参数无效'}』，返回 ${count} 条${failed ? '（调用失败）' : ''}`, scope);
+    return;
+  }
+  if (fallback) {
+    recordAudit('system', `降级审查，预检索『${query}』，返回 ${count} 条${failed ? '（检索失败）' : ''}`, scope);
+    return;
+  }
   recordAudit('tool', `调用 statute-search 检索『${query}』，返回 ${count} 条`, scope);
 }
 

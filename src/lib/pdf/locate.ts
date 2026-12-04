@@ -1,3 +1,4 @@
+import { locatePhotoQuote } from '@/lib/ocr/locate';
 import type { DocIndex } from '@/lib/types';
 import { fixRadicals } from './extract';
 import { buildCompactMap, locateCompactQuote } from './quote-match';
@@ -10,6 +11,7 @@ type Range = { start: number; end: number };
  */
 export function locateQuote(doc: DocIndex, quote: string, { exactOnly = false } = {}): Range | null {
   if (!quote) return null;
+  if (doc.source === 'image') return locatePhotoQuote(doc, quote);
 
   const T = doc.fullText;
   // doc.fullText 在 extract 阶段已修过部首，这里对 quote 做同样处理，

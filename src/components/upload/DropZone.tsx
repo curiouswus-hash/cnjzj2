@@ -2,18 +2,22 @@
 
 import { useRouter } from 'next/navigation';
 import { useRef, useState, type DragEvent } from 'react';
+import { recognizePhoto } from '@/lib/ocr/photo';
 import { useReviewStore } from '@/lib/store/review';
-import { rememberReviewFile } from '@/lib/store/review-document';
+import { rememberReviewFile, storeReviewDocument } from '@/lib/store/review-document';
 
 const examples = ['三方协议', '实习协议', '租房合同'];
+const photoError = '没识别出文字，建议在光线充足处重拍，或直接上传 PDF';
 
 export default function DropZone({ title }: { title: string }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const reading = useRef(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isReading, setIsReading] = useState(false);
+  const [isRecognizing, setIsRecognizing] = useState(false);
   const [error, setError] = useState('');
   const [showExampleNotice, setShowExampleNotice] = useState(false);
 
@@ -37,6 +41,25 @@ export default function DropZone({ title }: { title: string }) {
       reading.current = false;
       setIsReading(false);
       setError('无法读取这个文件，请重新选择 PDF 文件。');
+    }
+  }
+
+  async function readPhoto(file: File | undefined) {
+    if (!file || reading.current) return;
+    reading.current = true;
+    setIsRecognizing(true);
+    setError('');
+
+    try {
+      const { file: uploadedFile, docIndex } = await recognizePhoto(file);
+      await storeReviewDocument(uploadedFile, docIndex);
+      rememberReviewFile(uploadedFile);
+      useReviewStore.getState().setPhoto(uploadedFile, docIndex);
+      router.push('/review');
+    } catch {
+      reading.current = false;
+      setIsRecognizing(false);
+      setError(photoError);
     }
   }
 
@@ -83,7 +106,7 @@ export default function DropZone({ title }: { title: string }) {
         aria-labelledby="upload-action"
         aria-describedby="upload-instructions upload-privacy"
         aria-busy={isReading}
-        disabled={isReading}
+        disabled={isReading || isRecognizing}
         onClick={() => inputRef.current?.click()}
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
@@ -111,6 +134,34 @@ export default function DropZone({ title }: { title: string }) {
             void readFile(file);
           }}
         />
+        <input
+          ref={photoInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          hidden
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            void readPhoto(file);
+          }}
+        />
+        <button
+          type="button"
+          disabled={isReading || isRecognizing}
+          onClick={() => photoInputRef.current?.click()}
+          className="mb-1 rounded-control px-3 py-2 font-medium text-primary-dark enabled:hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-wait disabled:text-risk-info"
+        >
+          纸质合同？<span className="underline underline-offset-4">拍张照</span>
+        </button>
+        <p role="status" className="mb-2 flex items-center justify-center gap-2 text-risk-info empty:hidden">
+          {isRecognizing && (
+            <>
+              <span aria-hidden="true" className="size-4 animate-spin rounded-[50%] border-2 border-primary/25 border-t-primary motion-reduce:animate-none" />
+              正在识别…
+            </>
+          )}
+        </p>
         {error && <p role="alert" className="mb-2 text-risk-high">{error}</p>}
         <p id="upload-privacy" className="text-auxiliary text-risk-info">
           PDF 在浏览器内解析。开始审查后会发送提取的合同文字。

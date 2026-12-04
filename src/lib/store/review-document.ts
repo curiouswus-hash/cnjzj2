@@ -4,9 +4,10 @@ const activeFileKey = 'active-review-file';
 const databaseName = 'pre-sign-review-cache';
 const documentsStore = 'documents';
 
-type StoredDocument = ReviewFile & { pageCount: number; textLength: number };
+type StoredDocument = ReviewFile & { pageCount: number; textLength: number; imageBlocks?: TextBlock[] };
 
-export function reviewCacheKey({ fileName, fileBuffer }: ReviewFile) {
+export function reviewCacheKey({ fileName, fileBuffer, image }: ReviewFile) {
+  if (image) return `review:image:${image.id}`;
   return `review:${fileName}:${fileBuffer.byteLength}`;
 }
 
@@ -51,7 +52,12 @@ async function accessDocuments<T>(mode: IDBTransactionMode, access: (store: IDBO
 
 export async function storeReviewDocument(file: ReviewFile, doc: DocIndex) {
   try {
-    const document: StoredDocument = { ...file, pageCount: doc.pageCount, textLength: doc.fullText.length };
+    const document: StoredDocument = {
+      ...file,
+      pageCount: doc.pageCount,
+      textLength: doc.fullText.length,
+      ...(file.image && { imageBlocks: doc.blocks }),
+    };
     await accessDocuments('readwrite', (store) => store.put(document, reviewCacheKey(file)));
   } catch {
     // The result can still be recovered after re-uploading the PDF.
@@ -81,5 +87,5 @@ export function rebuildDocIndex(document: StoredDocument, blocks: TextBlock[]): 
     fullText += '\n'.repeat(charStart - fullText.length) + str;
   }
   fullText += '\n'.repeat(textLength - fullText.length);
-  return { fileName, pageCount, fullText, blocks };
+  return { fileName, pageCount, fullText, blocks, ...(document.image && { source: 'image' as const }) };
 }

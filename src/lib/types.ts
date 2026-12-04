@@ -14,9 +14,16 @@ export type DocIndex = {
   pageCount: number;
   fullText: string;
   blocks: TextBlock[];
+  source?: 'image';
 };
 
-export type ReviewFile = { fileName: string; fileBuffer: ArrayBuffer };
+type ReviewFileData = { fileName: string; fileBuffer: ArrayBuffer };
+
+export type PhotoReviewFile = ReviewFileData & {
+  image: { id: string; width: number; height: number };
+};
+
+export type ReviewFile = (ReviewFileData & { image?: undefined }) | PhotoReviewFile;
 
 export type ContractType = 'tripartite' | 'internship' | 'lease';
 
@@ -63,7 +70,13 @@ export type Statute = {
   scope: ContractType[];
 };
 
-export type StatuteSearchTrace = { query: string; count: number };
+export type StatuteSearchTrace = {
+  query: string;
+  count: number;
+  toolName?: string;
+  fallback?: true;
+  failed?: true;
+};
 
 export type RiskItem = {
   id: string;

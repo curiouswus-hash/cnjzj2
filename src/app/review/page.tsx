@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import ImageViewer from '@/components/doc/ImageViewer';
 import PdfViewer, { type PdfViewerHandle } from '@/components/doc/PdfViewer';
 import ReviewDebugControls from '@/components/doc/ReviewDebugControls';
 import AuditDrawer from '@/components/log/AuditDrawer';
@@ -46,11 +47,13 @@ export default function ReviewPage() {
       let stored = file ? null : await readReviewDocument();
       const activeFile = file ?? stored;
       const snapshot = activeFile ? readReviewSnapshot(activeFile) : null;
-      if (file && snapshot?.blocks) stored = await readReviewDocument(file);
+      const livePhotoIndex = file?.image ? useReviewStore.getState().docIndex : null;
+      if (file && !livePhotoIndex && (snapshot?.blocks || file.image)) stored = await readReviewDocument(file);
       if (!alive || useReviewStore.getState().file !== file) return;
 
       if (activeFile) {
-        const docIndex = stored && snapshot?.blocks ? rebuildDocIndex(stored, snapshot.blocks) : null;
+        const blocks = stored?.imageBlocks ?? snapshot?.blocks;
+        const docIndex = livePhotoIndex ?? (stored && blocks ? rebuildDocIndex(stored, blocks) : null);
         useReviewStore.setState({
           ...emptyReview,
           file: activeFile,
@@ -118,7 +121,7 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
   const { phase, dimensions, risks, planError, start, submitChallenge } = useContractReview(file, extractScale, previewRisk);
   const busy = phase === 'planning' || phase === 'reviewing';
   const checkingRisk = risks.some(({ status }) => status === 'challenged');
-  const reparsing = restored && !doc && !extractError;
+  const reparsing = restored && !doc && !extractError && !file.image;
   const activeRiskId = selection?.riskId ?? null;
   const activeRange = (debugEnabled || activeRiskId !== null) ? selection?.range ?? null : null;
   const documentVisible = !mobileLayout || activeTab === 'document';
@@ -134,7 +137,7 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
   }, [debugEnabled, selection]);
 
   useEffect(() => {
-    if (useReviewStore.getState().docIndex) return;
+    if (file.image || useReviewStore.getState().docIndex) return;
     let alive = true;
     setExtractError('');
 
@@ -190,7 +193,17 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
     resultsTabRef.current?.focus({ preventScroll: true });
   }
 
-  const textError = extractError || (doc && !doc.fullText.trim() ? 'PDF 中没有可审查的文字。' : '');
+  const textError = file.image
+    ? (!doc ? '无法读取照片识别结果，请重新拍照上传。' : '')
+    : extractError || (doc && !doc.fullText.trim() ? 'PDF 中没有可审查的文字。' : '');
+  const viewerProps = {
+    blocks: doc?.blocks ?? [],
+    activeRange,
+    previewRanges: previews.map(({ range }) => range),
+    visible: documentVisible,
+    className: 'max-h-[var(--review-pane-height)] rounded-surface bg-risk-info-bg/50 mobile:min-h-0 mobile:max-h-none mobile:flex-1 mobile:rounded-[0px]',
+    debug: debugEnabled && showBlocks,
+  };
   const currentRisks = risks.filter((risk) => getReviewDecision(risk) !== 'retract');
   const coverageIncomplete = phase === 'complete' && dimensions.some(({ missingKeywords }) => !!missingKeywords?.length);
   const displayedDimensions = mobileLayout && phase === 'complete'
@@ -302,18 +315,17 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
                   <span aria-hidden="true">←</span> 返回结论
                 </button>
               )}
-              <PdfViewer
-                ref={viewerRef}
-                fileBuffer={fileBuffer}
-                blocks={doc?.blocks ?? []}
-                activeRange={activeRange}
-                previewRanges={previews.map(({ range }) => range)}
-                extractScale={extractScale}
-                viewportWidth={viewportWidth}
-                visible={documentVisible}
-                className="max-h-[var(--review-pane-height)] rounded-surface bg-risk-info-bg/50 mobile:min-h-0 mobile:max-h-none mobile:flex-1 mobile:rounded-[0px]"
-                debug={debugEnabled && showBlocks}
-              />
+              {file.image ? (
+                <ImageViewer ref={viewerRef} file={file} {...viewerProps} />
+              ) : (
+                <PdfViewer
+                  ref={viewerRef}
+                  fileBuffer={fileBuffer}
+                  extractScale={extractScale}
+                  viewportWidth={viewportWidth}
+                  {...viewerProps}
+                />
+              )}
             </div>
             <aside
               id="review-panel-results"

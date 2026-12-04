@@ -31,7 +31,12 @@ function parseEvent(value: unknown): StreamEvent | undefined {
     case 'statute-search':
       if ('query' in value && typeof value.query === 'string' && 'count' in value
         && typeof value.count === 'number' && Number.isSafeInteger(value.count) && value.count >= 0) {
-        return { type: 'statute-search', query: value.query, count: value.count };
+        return {
+          type: 'statute-search', query: value.query, count: value.count,
+          ...('toolName' in value && typeof value.toolName === 'string' ? { toolName: value.toolName } : {}),
+          ...('fallback' in value && value.fallback === true ? { fallback: true } : {}),
+          ...('failed' in value && value.failed === true ? { failed: true } : {}),
+        };
       }
       break;
     case 'reviewed':

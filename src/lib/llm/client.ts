@@ -17,8 +17,13 @@ const MODEL = process.env.DEEPSEEK_MODEL ?? 'deepseek-flash';
 const TIMEOUT_MS = 30_000;
 const RETRY_DELAYS_MS = [800, 1_600];
 
-type Messages = OpenAI.Chat.ChatCompletionMessageParam[];
+export type ChatMessage = OpenAI.Chat.ChatCompletionMessageParam;
+export type ChatToolDefinition = OpenAI.Chat.ChatCompletionFunctionTool;
+
+type Messages = ChatMessage[];
+type CompletionMessage = OpenAI.Chat.ChatCompletionMessage;
 type ChatOptions = { json?: boolean };
+type NonStreamingChatOptions = ChatOptions & { retryInvalidOutput?: boolean };
 type Usage = OpenAI.Completions.CompletionUsage;
 type DeepSeekChatParams = OpenAI.Chat.ChatCompletionCreateParamsNonStreaming & {
   thinking: { type: 'disabled' };
@@ -103,11 +108,12 @@ async function waitForRetry(error: LLMError, retries: number, startedAt: number,
   await new Promise<void>((resolve) => setTimeout(resolve, delay));
 }
 
-export async function chat(
-  messages: Messages,
-  opts?: ChatOptions & { retryInvalidOutput?: boolean },
-): Promise<string> {
-  const params = requestParams(messages, opts);
+async function requestChat<T>(
+  params: DeepSeekChatParams,
+  select: (message: CompletionMessage) => T,
+  opts?: NonStreamingChatOptions,
+  maxRetries = RETRY_DELAYS_MS.length,
+): Promise<T> {
   const startedAt = performance.now();
 
   for (let retries = 0; ; retries += 1) {
@@ -116,18 +122,47 @@ export async function chat(
     try {
       const completion = await getClient().chat.completions.create(params, { signal });
       usage = completion?.usage;
-      const content = validateContent(completion?.choices?.[0]?.message?.content, opts);
+      const message = completion?.choices?.[0]?.message;
+      if (!message) throw new LLMError('模型返回的内容为空。', 'parse');
+      const result = select(message);
       logCall(startedAt, retries, usage);
-      return content;
+      return result;
     } catch (cause) {
       const error = mapError(cause, signal);
-      if (error.kind === 'parse' && opts?.retryInvalidOutput === false) {
+      if (retries >= maxRetries || (error.kind === 'parse' && opts?.retryInvalidOutput === false)) {
         logCall(startedAt, retries, usage);
         throw error;
       }
       await waitForRetry(error, retries, startedAt, usage);
     }
   }
+}
+
+export function chat(messages: Messages, opts?: NonStreamingChatOptions): Promise<string> {
+  return requestChat(requestParams(messages, opts), (message) => validateContent(message.content, opts), opts);
+}
+
+export function chatWithTools(
+  messages: Messages,
+  tools: ChatToolDefinition[],
+  opts?: ChatOptions,
+): Promise<CompletionMessage> {
+  return requestChat({ ...requestParams(messages, opts), tools }, (message) => {
+    if (!message.tool_calls?.length) validateContent(message.content, opts);
+    return message;
+  }, opts, 0);
+}
+
+export async function chatVision(
+  messages: Messages,
+  opts?: NonStreamingChatOptions,
+): Promise<string> {
+  if (messages.some(({ role, content }) =>
+    Array.isArray(content) && content.some(({ type }) => type === 'image_url') && role !== 'user',
+  )) {
+    throw new LLMError('图片只能放在 user 消息中。', 'unknown');
+  }
+  return chat(messages, opts);
 }
 
 export async function* chatStream(messages: Messages, opts?: ChatOptions): AsyncIterable<string> {
