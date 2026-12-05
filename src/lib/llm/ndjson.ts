@@ -19,6 +19,10 @@ function parseJson(text: string): unknown {
   }
 }
 
+function isSearchCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
 function parseEvent(value: unknown): StreamEvent | undefined {
   if (typeof value !== 'object' || value === null || !('type' in value)) return;
 
@@ -30,10 +34,13 @@ function parseEvent(value: unknown): StreamEvent | undefined {
       break;
     case 'statute-search':
       if ('query' in value && typeof value.query === 'string' && 'count' in value
-        && typeof value.count === 'number' && Number.isSafeInteger(value.count) && value.count >= 0) {
+        && isSearchCount(value.count)) {
         return {
           type: 'statute-search', query: value.query, count: value.count,
+          ...('ruleCount' in value && isSearchCount(value.ruleCount) ? { ruleCount: value.ruleCount } : {}),
+          ...('retrievalCount' in value && isSearchCount(value.retrievalCount) ? { retrievalCount: value.retrievalCount } : {}),
           ...('toolName' in value && typeof value.toolName === 'string' ? { toolName: value.toolName } : {}),
+          ...('presearch' in value && value.presearch === true ? { presearch: true } : {}),
           ...('fallback' in value && value.fallback === true ? { fallback: true } : {}),
           ...('failed' in value && value.failed === true ? { failed: true } : {}),
         };

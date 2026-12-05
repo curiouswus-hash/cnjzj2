@@ -2,6 +2,7 @@
 
 import { useState, type PointerEvent } from 'react';
 import { getReviewDecision, maxChallengeCount } from '@/lib/challenge';
+import { useReviewStore } from '@/lib/store/review';
 import type { RiskItem, Statute } from '@/lib/types';
 import RiskChallengeDialog from './RiskChallengeDialog';
 import RiskNegotiationDialog from './RiskNegotiationDialog';
@@ -24,6 +25,7 @@ function formatStatute({ code, article, text }: Statute) {
 }
 
 export default function RiskCard({ risk, active, onLocate, onChallenge }: Props) {
+  const isPhoto = useReviewStore((state) => state.sourceMode === 'image');
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [challengeOpen, setChallengeOpen] = useState(false);
   const [negotiationOpen, setNegotiationOpen] = useState(false);
@@ -40,19 +42,25 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
   const retracted = decision === 'retract';
   const upheld = decision === 'uphold';
   const reviewed = upheld || retracted;
-  const canLocate = !!risk.quoteRange && !checking;
+  const exactLocation = !isPhoto && risk.quoteRange !== null;
+  const canLocate = exactLocation && !checking;
+  const { approxPage, approxPercent } = risk;
+  const photoLocation = approxPage !== undefined && approxPercent !== undefined
+    ? `拍照识别 · 第 ${approxPage} 页 · 约 ${Math.round(approxPercent * 100)}% 位置`
+    : null;
   const atLimit = challengeCount >= maxChallengeCount;
   const canChallenge = !checking && !atLimit;
   const challengeLabel = atLimit
     ? `已复核 ${maxChallengeCount} 次`
     : challengeCount > 0 ? '仍不对？再说一次' : '这里判断不对？';
-  const hasStatute = risk.statute || (upheld && risk.review?.newStatute);
-  const evidenceLabel = risk.quoteRange
-    ? hasStatute ? '原文已定位 · 有法条依据' : '原文已定位'
-    : '未能定位原文';
+  const supplementalStatute = upheld ? risk.review?.newStatute : undefined;
+  const basisStatute = risk.statute ?? supplementalStatute;
+  const evidenceLabel = isPhoto
+    ? basisStatute ? '有法条依据' : ''
+    : exactLocation ? basisStatute ? '原文已定位 · 有法条依据' : '原文已定位' : '未能定位原文';
   const statusLabel = retracted
     ? '结论已撤回 · 仅保留建议'
-    : upheld ? `结论维持 · ${evidenceLabel}` : evidenceLabel;
+    : upheld ? ['结论维持', evidenceLabel].filter(Boolean).join(' · ') : evidenceLabel;
 
   function previewHistory(event: PointerEvent<HTMLElement>) {
     if (event.pointerType === 'mouse') setHistoryVisibility((current) => current ?? 'hover');
@@ -97,7 +105,7 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
               {risk.title}
             </h3>
             <div className="ml-auto hidden shrink-0 items-center gap-1 mobile:flex">
-              {risk.quoteRange && (
+              {exactLocation && (
                 <button
                   type="button"
                   disabled={checking}
@@ -120,16 +128,28 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
               </button>
             </div>
           </header>
+          {isPhoto && (photoLocation ? (
+            <button
+              type="button"
+              disabled={checking}
+              onClick={(event) => { event.stopPropagation(); onLocate(); }}
+              className="mt-1 min-h-8 rounded-control py-1 text-left text-risk-info underline underline-offset-2 enabled:hover:text-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary mobile:min-h-9"
+            >
+              {photoLocation}
+            </button>
+          ) : (
+            <p className="mt-1 text-risk-info">拍照识别 · 位置未能确认</p>
+          ))}
           {!detailsExpanded && (
             <p className="hidden break-words text-risk-info mobile:my-0.5 mobile:line-clamp-2">{risk.issue}</p>
           )}
           <div id={detailsId} className={detailsExpanded ? undefined : 'mobile:hidden'}>
-            {!risk.quoteRange && <p className="mt-1 text-risk-info">该结论未能精确定位到原文，请人工核对</p>}
+            {!isPhoto && !exactLocation && <p className="mt-1 text-risk-info">该结论未能精确定位到原文，请人工核对</p>}
             <div className="my-2 flex items-start gap-2 rounded-r-control border-l-2 border-l-quote-line bg-quote px-2.5 py-2">
               <blockquote className="min-w-0 flex-1 whitespace-pre-line break-words font-serif text-body text-gray-800">
                 {risk.quote}
               </blockquote>
-              {risk.quoteRange && (
+              {exactLocation && (
                 <button
                   type="button"
                   disabled={checking}
@@ -141,16 +161,14 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
               )}
             </div>
             <dl className="grid grid-cols-[26px_minmax(0,1fr)] gap-x-2 gap-y-1 break-words mobile:grid-cols-1 mobile:gap-y-0 mobile:[&>dd+dt]:mt-1.5">
-              {risk.statute && (
-                <>
-                  <dt className="font-semibold text-primary-dark">依据</dt>
-                  <dd>{formatStatute(risk.statute)}</dd>
-                </>
-              )}
-              {upheld && risk.review?.newStatute && (
+              <dt className="font-semibold text-primary-dark">依据</dt>
+              <dd data-basis={basisStatute ? 'statute' : 'general'}>
+                {basisStatute ? formatStatute(basisStatute) : '一般法律原理 · 未引用法条'}
+              </dd>
+              {risk.statute && supplementalStatute && (
                 <>
                   <dt className="font-semibold text-primary-dark">补充</dt>
-                  <dd>{formatStatute(risk.review.newStatute)}</dd>
+                  <dd>{formatStatute(supplementalStatute)}</dd>
                 </>
               )}
               <dt className="font-semibold text-primary-dark">问题</dt>
@@ -171,9 +189,7 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
           onPointerLeave={() => setHistoryVisibility((current) => current === 'hover' ? null : current)}
         >
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mobile:gap-y-2">
-            <span className={reviewed ? 'font-medium text-black' : 'text-risk-info'}>
-              {statusLabel}
-            </span>
+            {statusLabel && <span className={reviewed ? 'font-medium text-black' : 'text-risk-info'}>{statusLabel}</span>}
             <div
               className={`ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 mobile:w-full mobile:grid-cols-2 mobile:items-stretch mobile:gap-2 ${detailsExpanded ? 'mobile:grid' : 'mobile:hidden'}`}
               onPointerEnter={atLimit ? previewHistory : undefined}
@@ -245,6 +261,9 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
           {negotiationOpen && !checking && (
             <RiskNegotiationDialog risk={risk} onClose={() => setNegotiationOpen(false)} />
           )}
+          <p className="mt-1 text-[11px] leading-4 text-risk-info">
+            {isPhoto ? '拍照识别，位置仅供参考' : '文字版，位置精确'}
+          </p>
         </footer>
         {checking && (
           <div role="status" className="absolute inset-0 z-10 grid place-items-center rounded-control bg-surface/80 px-3 text-center text-body font-semibold text-primary-dark">

@@ -26,6 +26,8 @@ export function findRequiredClauses(fullText: string, contractType: ContractType
   return requiredClauses[contractType].filter(({ keyword }) => text.includes(keyword));
 }
 
+const unilateralTermination = /单方(?:面)?解约|单方面解除|解除权不对等|(?:甲方|乙方|单位|毕业生)(?:因[^。；，\n]{1,12})?(?:可以?|有权)[^。；，\n]{0,20}(?:解除|解约)/u;
+
 export function resolveRequiredKeyword(
   risk: Pick<RiskItem, 'requiredKeyword' | 'quote' | 'title' | 'issue'>,
   keywords: readonly string[],
@@ -33,7 +35,10 @@ export function resolveRequiredKeyword(
   const quote = risk.quote.replace(/\s+/g, '');
   const title = risk.title.replace(/\s+/g, '');
   const issue = risk.issue.replace(/\s+/g, '');
-  const supported = keywords.filter((keyword) => quote.includes(keyword) && (title.includes(keyword) || issue.includes(keyword)));
+  const supported = keywords.filter((keyword) => quote.includes(keyword) && (
+    title.includes(keyword) || issue.includes(keyword)
+    || (keyword === '单方解除' && unilateralTermination.test(`${title}\n${issue}`))
+  ));
 
   if (risk.requiredKeyword && supported.includes(risk.requiredKeyword)) return risk.requiredKeyword;
   return supported.length === 1 ? supported[0] : undefined;

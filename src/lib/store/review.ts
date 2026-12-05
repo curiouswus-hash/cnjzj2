@@ -1,11 +1,12 @@
 import { create } from 'zustand';
-import type { AuditEntry, DocIndex, NegotiationTone, PhotoReviewFile, ReviewFile, ReviewPlanWithProgress, RiskItem } from '@/lib/types';
+import type { AuditEntry, DocIndex, NegotiationTone, PhotoReviewFile, ReviewFile, ReviewPlanWithProgress, RiskItem, SourceMode } from '@/lib/types';
 
 type Phase = 'idle' | 'planning' | 'reviewing' | 'complete';
 export type NegotiationCache = Record<`${string}:${NegotiationTone}`, string>;
 
 type ReviewStore = {
   file: ReviewFile | null;
+  sourceMode: SourceMode;
   docIndex: DocIndex | null;
   phase: Phase;
   plan: ReviewPlanWithProgress | null;
@@ -35,9 +36,10 @@ export const emptyReview = {
 export const useReviewStore = create<ReviewStore>((set) => ({
   ...emptyReview,
   file: null,
+  sourceMode: 'pdf',
   docIndex: null,
-  setFile: (file) => set({ ...emptyReview, file, docIndex: null }),
-  setPhoto: (file, docIndex) => set({ ...emptyReview, file, docIndex }),
+  setFile: (file) => set({ ...emptyReview, file, sourceMode: file.image ? 'image' : 'pdf', docIndex: null }),
+  setPhoto: (file, docIndex) => set({ ...emptyReview, file, sourceMode: 'image', docIndex }),
   setFocusedDimensionId: (focusedDimensionId) => set({ focusedDimensionId }),
   pushAudit: (entry) => set(({ auditLog }) => ({ auditLog: [...auditLog, { ...entry, id: String(auditLog.length + 1) }] })),
 }));

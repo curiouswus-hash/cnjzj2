@@ -47,6 +47,8 @@ export const RiskItemSchema = RiskDraftSchema.omit({ statuteId: true }).extend({
   quoteRange: z.object({ start: z.int().nonnegative(), end: z.int().positive() })
     .refine(({ start, end }) => start < end)
     .nullable(),
+  approxPage: z.int().positive().optional(),
+  approxPercent: z.number().min(0).max(1).optional(),
   confidence: z.enum(['high', 'medium', 'low']),
   statute: StatuteSchema.nullable(),
   status: z.enum(['proposed', 'challenged', 'upheld', 'retracted']),

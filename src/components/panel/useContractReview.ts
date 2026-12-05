@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { prioritizeReviewDimensions } from '@/lib/agent/plan-rules';
 import { findMissingKeywords, findRequiredClauses, findUnreviewedKeywords, resolveRequiredKeyword } from '@/lib/agent/required-clauses';
 import { challengeLimitMessage, formatChallengeAuditMessage, maxChallengeCount, normalizeChallengeText } from '@/lib/challenge';
 import { NDJSON_CONTENT_TYPE, parseNdjsonStream } from '@/lib/llm/ndjson';
 import { ChallengeResponseSchema, normalizeRiskDraft, RiskDraftSchema, type RiskDraft } from '@/lib/llm/schema';
+import { getPhotoLocation } from '@/lib/ocr/locate';
 import { locateQuote } from '@/lib/pdf/locate';
 import { emptyReview, useReviewStore } from '@/lib/store/review';
 import { clearReviewSnapshot, writeReviewSnapshot } from '@/lib/store/review-cache';
@@ -13,25 +15,19 @@ import type { AuditEntry, ContractType, DocIndex, ReviewDimension, ReviewFile, R
 
 const emptyDimensions: ReviewDimension[] = [];
 
-const firstWave: Record<ContractType, string[]> = {
-  tripartite: ['违约金与服务期', '解除与争议'],
-  internship: ['报酬与工时', '解除与违约'],
-  lease: ['押金与退还', '提前解约与违约'],
-};
-
 type AuditScope = Pick<AuditEntry, 'dimensionId' | 'riskId'>;
 
 function recordAudit(type: AuditEntry['type'], message: string, scope?: AuditScope) {
   useReviewStore.getState().pushAudit({ at: Date.now(), type, message, ...scope });
 }
 
-function recordStatuteSearch({ query, count, toolName, fallback, failed }: StatuteSearchTrace, scope: AuditScope) {
+function recordStatuteSearch({ query, count, ruleCount = 0, retrievalCount = count, toolName, presearch, fallback, failed }: StatuteSearchTrace, scope: AuditScope) {
   if (toolName) {
     recordAudit('tool', `调用 ${toolName}，检索『${query || '参数无效'}』，返回 ${count} 条${failed ? '（调用失败）' : ''}`, scope);
     return;
   }
-  if (fallback) {
-    recordAudit('system', `降级审查，预检索『${query}』，返回 ${count} 条${failed ? '（检索失败）' : ''}`, scope);
+  if (presearch || fallback) {
+    recordAudit('system', `${fallback ? '降级审查，' : ''}预检索『${query}』，规则 ${ruleCount} 条 + 检索 ${retrievalCount} 条${failed ? '（检索失败）' : ''}`, scope);
     return;
   }
   recordAudit('tool', `调用 statute-search 检索『${query}』，返回 ${count} 条`, scope);
@@ -83,7 +79,7 @@ async function* decodeResponse(body: ReadableStream<Uint8Array>): AsyncIterable<
   }
 }
 
-function toRiskItem(data: RiskDraft & { statute?: Statute | null }, id: string, dimensionId: string, doc: DocIndex): RiskItem {
+function toRiskItem(data: RiskDraft & { statute?: Statute | null }, id: string, dimensionId: string, doc: DocIndex, file: ReviewFile): RiskItem {
   const { level, title, quote, issue, advice, statute, requiredKeyword } = data;
   const quoteRange = locateQuote(doc, quote, { exactOnly: true });
   const { confidence } = normalizeRiskDraft({ ...data, quoteRange, dimensionId });
@@ -91,6 +87,7 @@ function toRiskItem(data: RiskDraft & { statute?: Statute | null }, id: string, 
     id, dimensionId, level, title, quote, issue, advice, confidence, requiredKeyword,
     statute: statute ?? null,
     quoteRange,
+    ...(file.image ? getPhotoLocation(file, doc.blocks, quoteRange) : undefined),
     status: 'proposed',
     challengeCount: 0,
     challengeHistory: [],
@@ -178,7 +175,7 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
             if (!parsed.success) throw new Error('收到的审查结论格式无效。');
             const { statute } = event.data as { statute?: Statute | null };
             const coveredKeyword = resolveRequiredKeyword(parsed.data, assignedKeywords);
-            const risk = toRiskItem({ ...parsed.data, statute, requiredKeyword: coveredKeyword }, `${id}-${findings.length + 1}`, id, doc);
+            const risk = toRiskItem({ ...parsed.data, statute, requiredKeyword: coveredKeyword }, `${id}-${findings.length + 1}`, id, doc, file);
             if (requiredKeyword && (coveredKeyword !== requiredKeyword || !risk.quoteRange)) continue;
 
             findings.push(risk);
@@ -233,23 +230,20 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
       const plan = data;
       const { contractType } = plan;
       const requiredClauses = findRequiredClauses(fullText, contractType);
-      const priority = firstWave[contractType];
       const dimensions = plan.dimensions.map((dimension) => ({ ...dimension, count: 0 }));
-      const dimensionsById = new Map(dimensions.map((dimension) => [dimension.id, dimension]));
-      const executionOrder: string[] = [
-        ...dimensions.filter(({ name }) => priority.includes(name)).map(({ id }) => id),
-        ...dimensions.filter(({ name }) => !priority.includes(name)).map(({ id }) => id),
-      ];
+      const executionOrder = prioritizeReviewDimensions(dimensions, contractType);
       useReviewStore.setState({ plan: { contractType, dimensions }, phase: 'reviewing' });
       recordAudit('system', `生成审查计划：${dimensions.length} 个维度`);
 
-      for (let offset = 0; offset < executionOrder.length && !cancelled(); offset += 2) {
-        await Promise.all(executionOrder.slice(offset, offset + 2).map((id) => {
-          const dimension = dimensionsById.get(id)!;
+      let nextDimension = 0;
+      async function reviewPendingDimensions() {
+        while (nextDimension < executionOrder.length && !cancelled()) {
+          const dimension = executionOrder[nextDimension++]!;
           const keywords = requiredClauses.filter(({ dimensionName }) => dimension.name === dimensionName).map(({ keyword }) => keyword);
-          return reviewDimension(dimension, contractType, keywords);
-        }));
+          await reviewDimension(dimension, contractType, keywords);
+        }
       }
+      await Promise.all([reviewPendingDimensions(), reviewPendingDimensions()]);
       if (cancelled()) return;
       await storeReviewDocument(file, doc);
       if (cancelled()) return;

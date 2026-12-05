@@ -11,13 +11,14 @@ import PlanTree from '@/components/panel/PlanTree';
 import RiskList, { type RiskListHandle } from '@/components/panel/RiskList';
 import { useContractReview } from '@/components/panel/useContractReview';
 import { getReviewDecision } from '@/lib/challenge';
+import { getPhotoLocation } from '@/lib/ocr/locate';
 import { emptyReview, useReviewStore } from '@/lib/store/review';
 import { readReviewSnapshot } from '@/lib/store/review-cache';
 import { readReviewDocument, rebuildDocIndex } from '@/lib/store/review-document';
-import type { ReviewFile, RiskItem } from '@/lib/types';
+import type { PhotoLocation, ReviewFile, RiskItem } from '@/lib/types';
 
 type QuoteRange = NonNullable<RiskItem['quoteRange']>;
-type Selection = { range: QuoteRange; riskId: string | null };
+type Selection = ({ range: QuoteRange } | PhotoLocation) & { riskId: string | null };
 const defaultExtractScale = 1;
 const highlightDuration = 1_200;
 const challengeHintKey = 'seen-challenge-hint';
@@ -54,15 +55,20 @@ export default function ReviewPage() {
       if (activeFile) {
         const blocks = stored?.imageBlocks ?? snapshot?.blocks;
         const docIndex = livePhotoIndex ?? (stored && blocks ? rebuildDocIndex(stored, blocks) : null);
+        const photoFile = activeFile.image ? activeFile : null;
         useReviewStore.setState({
           ...emptyReview,
           file: activeFile,
+          sourceMode: photoFile ? 'image' : 'pdf',
           docIndex,
           ...(snapshot && {
             phase: 'complete',
             restored: true,
             plan: snapshot.plan,
-            risks: snapshot.risks,
+            risks: photoFile && docIndex ? snapshot.risks.map((risk) => ({
+              ...risk,
+              ...getPhotoLocation(photoFile, docIndex.blocks, risk.quoteRange),
+            })) : snapshot.risks,
             auditLog: snapshot.auditLog,
           }),
         });
@@ -103,6 +109,7 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
   const { fileBuffer, fileName } = file;
   const debugEnabled = useSearchParams().get('debug') === '1';
   const doc = useReviewStore((state) => state.docIndex);
+  const sourceMode = useReviewStore((state) => state.sourceMode);
   const restored = useReviewStore((state) => state.restored);
   const viewerRef = useRef<PdfViewerHandle>(null);
   const riskListRef = useRef<RiskListHandle>(null);
@@ -123,7 +130,8 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
   const checkingRisk = risks.some(({ status }) => status === 'challenged');
   const reparsing = restored && !doc && !extractError && !file.image;
   const activeRiskId = selection?.riskId ?? null;
-  const activeRange = (debugEnabled || activeRiskId !== null) ? selection?.range ?? null : null;
+  const activeRange = selection && 'range' in selection && (debugEnabled || activeRiskId !== null) ? selection.range : null;
+  const photoLocation = selection && 'approxPage' in selection ? selection : undefined;
   const documentVisible = !mobileLayout || activeTab === 'document';
   const resultsVisible = !mobileLayout || activeTab === 'results';
 
@@ -165,7 +173,7 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
   }, [mobileLayout, selection]);
 
   function previewRisk({ id, quoteRange }: RiskItem) {
-    if (!quoteRange || manualHighlight.current) return;
+    if (sourceMode === 'image' || !quoteRange || manualHighlight.current) return;
 
     const timers = previewTimers.current;
     if (timers.size === 0) {
@@ -184,8 +192,20 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
     previewTimers.current.forEach((timer) => window.clearTimeout(timer));
     previewTimers.current.clear();
     setPreviews([]);
-    setSelection(range ? { range: { ...range }, riskId } : null);
-    if (range && mobileLayout) setActiveTab('document');
+    const target = file.image
+      ? getPhotoLocation(file, doc?.blocks ?? [], range)
+      : range ? { range: { ...range } } : undefined;
+    setSelection(target ? { ...target, riskId } : null);
+    if (target && mobileLayout) setActiveTab('document');
+  }
+
+  function locateRisk({ quoteRange, id, approxPage, approxPercent }: RiskItem) {
+    if (sourceMode === 'pdf') {
+      if (quoteRange) selectRange(quoteRange, id);
+    } else if (approxPage !== undefined && approxPercent !== undefined) {
+      setSelection({ approxPage, approxPercent, riskId: id });
+      if (mobileLayout) setActiveTab('document');
+    }
   }
 
   function returnToResults() {
@@ -316,7 +336,13 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
                 </button>
               )}
               {file.image ? (
-                <ImageViewer ref={viewerRef} file={file} {...viewerProps} />
+                <ImageViewer
+                  file={file}
+                  location={photoLocation}
+                  visible={documentVisible}
+                  className={viewerProps.className}
+                  debugBlocks={viewerProps.debug ? viewerProps.blocks : undefined}
+                />
               ) : (
                 <PdfViewer
                   ref={viewerRef}
@@ -363,7 +389,7 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
                   auditExpanded={auditExpanded}
                   mobileLayout={mobileLayout}
                   afterGroups={mobileLayout && risks.length > 0 ? <ChallengeHint /> : null}
-                  onLocate={({ quoteRange, id }) => { if (quoteRange) selectRange(quoteRange, id); }}
+                  onLocate={locateRisk}
                   onChallenge={(risk, reason) => submitChallenge(risk, reason, doc?.fullText ?? '')}
                 />
               ) : (

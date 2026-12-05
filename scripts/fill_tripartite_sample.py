@@ -4,6 +4,7 @@
 
 做法：不打印、不贴图，直接往空白格里写真实文本对象（等价于 WPS「插入 → 文本框」后另存 PDF），
 所以文字层完整保留，pdf.js 能逐字提取，风险结论的 quote 可以反查到字符区间。
+演示用的身份和联系信息均使用脱敏占位值。
 
 用法：python scripts/fill_tripartite_sample.py
 出入：samples/三方协议_四川版.pdf → samples/三方协议_四川版_已填.pdf
@@ -17,9 +18,16 @@ FONT_FILE = "C:/Windows/Fonts/simsun.ttc"
 FONT_NAME = "song"
 REAL = pymupdf.Font(fontfile=FONT_FILE)
 
+EMPLOYER = "四川某某科技有限公司"
+EMPLOYER_CONTACT = "李四"
+STUDENT = "张三"
+STUDENT_NUMBER = "000001"
+SCHOOL = "某某职业技术学院"
+ADDRESS = "成都市某某区某某路 1 号"
+POSTAL_CODE = "610000"
+LANDLINE = "028-00000000"
+
 doc = pymupdf.open(SRC)
-for page in doc:
-    page.insert_font(fontname=FONT_NAME, fontfile=FONT_FILE)
 
 
 def put(page, x, baseline, text, size, max_w=None, min_size=6.0, color=(0, 0, 0)):
@@ -32,44 +40,67 @@ def put(page, x, baseline, text, size, max_w=None, min_size=6.0, color=(0, 0, 0)
     return s
 
 
+def clear_template_fields(page, bounds):
+    """移除模板预填的文字，保留表格边框和下划线。"""
+    for bound in bounds:
+        page.add_redact_annot(bound, fill=False, cross_out=False)
+    page.apply_redactions(images=0, graphics=0)
+
+
 # ---------------- 第 1 页 封面 ----------------
 p1 = doc[0]
-put(p1, 228, 258.3, "成都锦官云科技有限公司", 16.5, max_w=246)
-put(p1, 228, 320.6, "李明", 16.5, max_w=246)
-put(p1, 228, 382.8, "127673", 16.5, max_w=246)
+clear_template_fields(p1, [(278.3, 442, 423, 447), (254.55, 595, 298.4, 599)])
+p1.insert_font(fontname=FONT_NAME, fontfile=FONT_FILE)
+put(p1, 228, 258.3, EMPLOYER, 16.5, max_w=246)
+put(p1, 228, 320.6, STUDENT, 16.5, max_w=246)
+put(p1, 228, 382.8, STUDENT_NUMBER, 16.5, max_w=246)
+put(p1, 278.35, 446.5, SCHOOL, 18, max_w=144)
 put(p1, 228, 507.3, "计算机应用技术", 16.5, max_w=246)
+put(p1, 254.5, 597.65, STUDENT_NUMBER, 14, color=(1, 0, 0))
 
 # ---------------- 第 2 页 基本信息表 ----------------
 # 每个值都压在它那一行标签的基线上（下面这些 y 是从原 PDF 里量出来的标签 origin_y，
 # 不是"行底减 9"估的）。差 2~6pt 肉眼就能看出来上下不齐，尤其单位名称那行有 38pt 高。
 p2 = doc[1]
-put(p2, 190, 242.35, "成都锦官云科技有限公司", 10, max_w=336)
-put(p2, 190, 338.8, "91510100MA6C8T2X4K", 8.6, max_w=122)
-put(p2, 357, 338.8, "成都高新区天府大道中段1388号", 8.6, max_w=170)
-put(p2, 190, 372.35, "王磊", 9.5, max_w=66)
-put(p2, 318, 372.35, "028-85516633", 8.8, max_w=74)
-put(p2, 455, 372.35, "hr@jgcloud.com", 7.8, max_w=68)
-put(p2, 190, 402.35, "成都锦官云科技有限公司", 9.5, max_w=336)
-put(p2, 190, 433.75, "成都高新区天府大道中段1388号", 9.5, max_w=336)
-put(p2, 190, 467.45, "成都市人才服务中心", 9.5, max_w=336)
-put(p2, 190, 499.65, "成都市青羊区清江中路20号", 9.5, max_w=336)
-put(p2, 190, 528.35, "028-86136688", 9.2, max_w=200)
-put(p2, 455, 528.35, "610031", 9.2, max_w=74)
-put(p2, 176, 557.5, "不承诺解决，户口迁回原籍（眉山市东坡区）", 9.2, max_w=350)
+clear_template_fields(p2, [
+    (192.5, 725, 480, 728),
+    (220.2, 740, 494, 743),
+    (257, 755, 284, 757),
+    (417.9, 755, 469, 757),
+])
+p2.insert_font(fontname=FONT_NAME, fontfile=FONT_FILE)
+put(p2, 190, 242.35, EMPLOYER, 10, max_w=336)
+put(p2, 190, 338.8, "已脱敏", 8.6, max_w=122)
+put(p2, 357, 338.8, ADDRESS, 8.6, max_w=170)
+put(p2, 190, 372.35, EMPLOYER_CONTACT, 9.5, max_w=66)
+put(p2, 318, 372.35, LANDLINE, 8.8, max_w=74)
+put(p2, 455, 372.35, "hr@example.invalid", 7.8, max_w=68)
+put(p2, 190, 402.35, EMPLOYER, 9.5, max_w=336)
+put(p2, 190, 433.75, ADDRESS, 9.5, max_w=336)
+put(p2, 190, 467.45, "某某市人才服务中心", 9.5, max_w=336)
+put(p2, 190, 499.65, ADDRESS, 9.5, max_w=336)
+put(p2, 190, 528.35, LANDLINE, 9.2, max_w=200)
+put(p2, 455, 528.35, POSTAL_CODE, 9.2, max_w=74)
+put(p2, 176, 557.5, "不承诺解决，户口迁回原籍（某某市某某区）", 9.2, max_w=350)
 
 # 乙方
-put(p2, 190, 586.65, "李明", 9.8, max_w=66)
+put(p2, 190, 586.65, STUDENT, 9.8, max_w=66)
 put(p2, 318, 586.65, "男", 9.8, max_w=74)
 put(p2, 455, 586.65, "共青团员", 9.2, max_w=74)
 put(p2, 190, 615.8, "汉族", 9.8, max_w=66)
 put(p2, 318, 615.8, "专科", 9.8, max_w=74)
 put(p2, 455, 615.8, "三年", 9.8, max_w=74)
-put(p2, 318, 644.95, "2004.05", 9.2, max_w=74)
+put(p2, 318, 644.95, "2000.01", 9.2, max_w=74)
 put(p2, 455, 644.95, "2027.06", 9.2, max_w=74)
-put(p2, 190, 674.8, "13880215566", 9.2, max_w=200)
-put(p2, 455, 674.8, "liming2004@163.com", 7.6, max_w=74)
-put(p2, 190, 704.7, "眉山市东坡区诗书路88号", 9.2, max_w=200)
-put(p2, 455, 704.7, "620010", 9.2, max_w=74)
+put(p2, 190, 674.8, "13800138000", 9.2, max_w=200)
+put(p2, 455, 674.8, "student@example.invalid", 7.6, max_w=74)
+put(p2, 190, 704.7, ADDRESS, 9.2, max_w=200)
+put(p2, 455, 704.7, POSTAL_CODE, 9.2, max_w=74)
+
+put(p2, 192.55, 726.8, f"{SCHOOL}就业工作部门", 10.44, max_w=336)
+put(p2, 220.25, 741.45, ADDRESS, 10.44, max_w=300)
+put(p2, 257.1, 756.35, POSTAL_CODE, 10.44, max_w=42)
+put(p2, 418, 756.35, LANDLINE, 10.44, max_w=80)
 
 # 单位性质：勾选「其他企业」。方框字形实测占 x 194.2~201.9、y 289.4~297.1（300dpi 点阵量出），
 # 笔迹必须落在这个范围内，否则勾会跑到框外。
@@ -78,6 +109,7 @@ p2.draw_line((197.4, 296.2), (201.3, 290.6), color=(0, 0, 0), width=1.0)
 
 # ---------------- 第 4 页 备注框：真正的“坑” ----------------
 p4 = doc[3]
+p4.insert_font(fontname=FONT_NAME, fontfile=FONT_FILE)
 CLAUSES = [
     "1、服务期：乙方自报到之日起，须在甲方连续服务满五年。",
     "2、违约金：乙方违反服务期约定或提前解除本协议的，应向甲方支付违约金伍万元整（¥50,000.00）。",
@@ -132,9 +164,9 @@ for c in CLAUSES:
 # 签字区
 put(p4, 205, 493.65, "同意录用。", 9.4, max_w=88)
 put(p4, 415, 493.65, "已阅知并同意上述条款。", 8.8, max_w=114)
-put(p4, 146, 638.8, "王磊", 9.6, max_w=140)
-put(p4, 344, 638.8, "李明", 9.6, max_w=150)
-put(p4, 388, 681.6, "513821200405121234", 8.2, max_w=138)
+put(p4, 146, 638.8, EMPLOYER_CONTACT, 9.6, max_w=140)
+put(p4, 344, 638.8, STUDENT, 9.6, max_w=150)
+put(p4, 388, 681.6, "510101200001010000", 8.2, max_w=138)
 
 
 def put_right(page, right_x, baseline, text, size):
@@ -159,4 +191,3 @@ print("pages", chk.page_count)
 for i, pg in enumerate(chk):
     t = pg.get_text()
     print("--- p%d chars %d" % (i + 1, len(t)))
-print("p4 sample:", chk[3].get_text()[:120].replace("\n", "|"))

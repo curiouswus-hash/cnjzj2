@@ -1,7 +1,9 @@
-import type { DocIndex, PhotoReviewFile } from '@/lib/types';
+import type { DocIndex, PhotoPage, PhotoReviewFile, TextBlock } from '@/lib/types';
 import type { OcrBlock } from './blocks';
 
 const maxPhotoEdge = 3000;
+export const maxPhotoPages = 5;
+export type RecognizedPhoto = PhotoPage & { fileName: string; blocks: OcrBlock[] };
 
 async function normalizePhoto(file: File) {
   const url = URL.createObjectURL(file);
@@ -40,40 +42,55 @@ function readAsDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-function indexPhoto(file: PhotoReviewFile, blocks: OcrBlock[]): DocIndex {
-  const { fileName, image: { width, height } } = file;
+export function buildPhotoReview(pages: RecognizedPhoto[]): { file: PhotoReviewFile; docIndex: DocIndex } {
+  const [first, ...remaining] = pages;
+  if (!first || pages.length > maxPhotoPages) throw new Error('Invalid photo page count');
+  const fileName = pages.length === 1 ? first.fileName : `合同照片（${pages.length} 页）`;
+  const file: PhotoReviewFile = {
+    fileName,
+    fileBuffer: first.fileBuffer,
+    image: {
+      id: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+      width: first.width,
+      height: first.height,
+      additionalPages: remaining.map(({ fileBuffer, width, height }) => ({ fileBuffer, width, height })),
+    },
+  };
+
   let fullText = '';
-  const textBlocks = blocks.map(({ text, x, y, w, h }, index) => {
-    if (index > 0) fullText += '\n';
-    const charStart = fullText.length;
-    fullText += text;
-    return {
-      id: `1-${index}`,
-      str: text,
-      page: 1,
-      rect: { page: 1, x: x * width, y: y * height, w: w * width, h: h * height },
-      charStart,
-      charEnd: fullText.length,
-    };
-  });
-  return { fileName, pageCount: 1, fullText, blocks: textBlocks, source: 'image' };
+  const textBlocks: TextBlock[] = [];
+  for (const [pageIndex, { width, height, blocks }] of pages.entries()) {
+    const page = pageIndex + 1;
+    for (const [index, { text, x, y, w, h }] of blocks.entries()) {
+      if (textBlocks.length > 0) fullText += '\n';
+      const charStart = fullText.length;
+      fullText += text;
+      textBlocks.push({
+        id: `${page}-${index}`,
+        str: text,
+        page,
+        rect: { page, x: x * width, y: y * height, w: w * width, h: h * height },
+        charStart,
+        charEnd: fullText.length,
+      });
+    }
+  }
+  return { file, docIndex: { fileName, pageCount: pages.length, fullText, blocks: textBlocks, source: 'image' } };
 }
 
-export async function recognizePhoto(file: File) {
+export async function recognizePhoto(file: File, signal: AbortSignal): Promise<RecognizedPhoto> {
+  signal.throwIfAborted();
   const { blob, width, height } = await normalizePhoto(file);
+  signal.throwIfAborted();
   const response = await fetch('/api/ocr', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ imageBase64: await readAsDataUrl(blob) }),
+    signal,
   });
   if (!response.ok) throw new Error('Photo OCR failed');
   const { blocks } = await response.json() as { blocks: OcrBlock[] };
   if (!blocks?.length) throw new Error('No contract text found');
 
-  const uploadedFile: PhotoReviewFile = {
-    fileName: file.name || '合同照片',
-    fileBuffer: await blob.arrayBuffer(),
-    image: { id: crypto.getRandomValues(new Uint32Array(4)).join('-'), width, height },
-  };
-  return { file: uploadedFile, docIndex: indexPhoto(uploadedFile, blocks) };
+  return { fileName: file.name || '合同照片', fileBuffer: await blob.arrayBuffer(), width, height, blocks };
 }

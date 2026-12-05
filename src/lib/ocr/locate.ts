@@ -1,5 +1,5 @@
 import { buildCompactMap, locateCompactQuote } from '@/lib/pdf/quote-match';
-import type { DocIndex, TextBlock } from '@/lib/types';
+import type { DocIndex, PhotoLocation, PhotoReviewFile, RiskItem, TextBlock } from '@/lib/types';
 
 function paragraphRange(blocks: TextBlock[]) {
   const first = blocks[0];
@@ -29,4 +29,20 @@ export function locatePhotoQuote(doc: DocIndex, quote: string) {
     return anchors.some((anchor) => text.includes(anchor));
   });
   return candidates.length === 1 ? paragraphRange(candidates) : null;
+}
+
+export function getPhotoLocation(
+  file: PhotoReviewFile,
+  blocks: TextBlock[],
+  range: RiskItem['quoteRange'],
+): PhotoLocation | undefined {
+  if (!range) return;
+  const block = blocks.find(({ charStart, charEnd }) => charStart < range.end && charEnd > range.start);
+  if (!block) return;
+
+  const { page, rect } = block;
+  const image = page === 1 ? file.image : file.image.additionalPages?.[page - 2];
+  if (!image || image.height <= 0) return;
+  const midpoint = (rect.y + rect.h / 2) / image.height;
+  return { approxPage: page, approxPercent: Math.max(0, Math.min(1, midpoint)) };
 }

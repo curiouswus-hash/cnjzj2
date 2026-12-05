@@ -1,13 +1,13 @@
 import { z } from 'zod';
 import type { ChatToolDefinition } from '@/lib/llm/client';
-import { getStatuteId, searchStatutes } from '@/lib/rag/statutes';
+import { searchStatutes } from '@/lib/rag/statutes';
 import type { ContractType } from '@/lib/types';
 
 export const tools: ChatToolDefinition[] = [{
   type: 'function',
   function: {
     name: 'searchStatutes',
-    description: '检索与合同条款相关的法律条文。当需要判断某条款是否超出法律允许范围时调用。',
+    description: '检索与合同条款相关的法律条文。预检索候选不足以核对具体法律问题时，可补查一次。',
     parameters: {
       type: 'object',
       properties: {
@@ -28,7 +28,6 @@ export async function runTool(name: string, args: { query: string; contractType:
   if (name !== 'searchStatutes') throw new Error(`未知工具 ${name}`);
 
   const { query } = parseStatuteSearchArgs(args);
-  const statutes = searchStatutes(query, args.contractType, 4)
-    .map((statute) => ({ id: getStatuteId(statute), ...statute }));
+  const statutes = searchStatutes(query, args.contractType, 4);
   return JSON.stringify({ statutes });
 }

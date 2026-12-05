@@ -19,8 +19,13 @@ export type DocIndex = {
 
 type ReviewFileData = { fileName: string; fileBuffer: ArrayBuffer };
 
+export type SourceMode = 'pdf' | 'image';
+
+export type PhotoPage = { fileBuffer: ArrayBuffer; width: number; height: number };
+export type PhotoLocation = { approxPage: number; approxPercent: number };
+
 export type PhotoReviewFile = ReviewFileData & {
-  image: { id: string; width: number; height: number };
+  image: { id: string; width: number; height: number; additionalPages?: PhotoPage[] };
 };
 
 export type ReviewFile = (ReviewFileData & { image?: undefined }) | PhotoReviewFile;
@@ -73,7 +78,10 @@ export type Statute = {
 export type StatuteSearchTrace = {
   query: string;
   count: number;
+  ruleCount?: number;
+  retrievalCount?: number;
   toolName?: string;
+  presearch?: true;
   fallback?: true;
   failed?: true;
 };
@@ -85,6 +93,8 @@ export type RiskItem = {
   title: string;
   quote: string;
   quoteRange: { start: number; end: number } | null;
+  approxPage?: number;
+  approxPercent?: number;
   requiredKeyword?: string;
   statute: Statute | null;
   issue: string;

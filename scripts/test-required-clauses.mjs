@@ -27,6 +27,16 @@ test('supplemental review excludes checked keywords and keywords supported by a 
   assert.deepEqual(findUnreviewedKeywords(['服务期', '违约金', '试用期'], risks, new Set(['试用期'])), ['违约金']);
 });
 
+test('recognizes a unilateral termination finding without starting a duplicate supplemental review', () => {
+  const risk = {
+    title: '单位可提前三十日通知解除且免责',
+    issue: '甲方因经营需要可提前通知解除。录用安排可能落空。按解除条件评估。',
+    quote: '单方解除约定仅约束乙方。甲方因经营需要，可提前三十日书面通知乙方解除。',
+  };
+  assert.equal(resolveRequiredKeyword(risk, ['单方解除']), '单方解除');
+  assert.equal(resolveRequiredKeyword({ ...risk, quote: '双方约定争议处理途径。' }, ['单方解除']), undefined);
+});
+
 test('a required hit is flagged only when the dimension has no card or check marker', () => {
   assert.deepEqual(findMissingKeywords(['押金'], 0, false), ['押金']);
   assert.deepEqual(findMissingKeywords(['押金'], 0, true), []);

@@ -16,7 +16,7 @@ export async function challengeRisk({ risk, userReason, history, fullText, contr
 }, onSearch?: (trace: StatuteSearchTrace) => void): Promise<ChallengeResult> {
   const query = `${risk.title} ${userReason}`;
   const newStatutes = searchStatutes(query, contractType, 3)
-    .map((statute) => ({ id: getStatuteId(statute), ...statute }));
+    .map((statute) => ({ ...statute, id: getStatuteId(statute) }));
   onSearch?.({ query, count: newStatutes.length });
   const { challengeCount, challengeHistory, ...originalFinding } = risk;
   const historyLines = history.map(({ order, reason, decision, reply }) => {
