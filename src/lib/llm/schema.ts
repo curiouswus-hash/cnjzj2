@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { reviewDimensionCount } from '@/lib/agent/plan-rules';
 import { maxChallengeCount, normalizeChallengeText } from '@/lib/challenge';
 import type { ReviewPlan, RiskItem } from '@/lib/types';
 
@@ -44,6 +45,7 @@ export const ChallengeHistorySchema = z.array(z.object({
 export const RiskItemSchema = RiskDraftSchema.omit({ statuteId: true }).extend({
   id: z.string().trim().min(1),
   dimensionId: z.string().trim().min(1),
+  exaggerated: z.boolean().optional(),
   quoteRange: z.object({ start: z.int().nonnegative(), end: z.int().positive() })
     .refine(({ start, end }) => start < end)
     .nullable(),
@@ -70,7 +72,7 @@ export const PlanSchema = z.object({
   dimensions: z.array(z.object({
     name: z.string().trim().min(1).max(12),
     reason: z.string().trim().min(1).max(60),
-  })).min(4).max(6),
+  })).length(reviewDimensionCount),
 });
 
 export type RiskDraft = z.infer<typeof RiskDraftSchema>;

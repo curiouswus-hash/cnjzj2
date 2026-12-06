@@ -1,5 +1,14 @@
 [
   {
+    "id": "civil-6",
+    "code": "《中华人民共和国民法典》",
+    "article": "第六条",
+    "text": "条文要点。开展民事活动要遵守公平原则，合理分配参与各方的权利和义务。",
+    "scope": ["tripartite", "internship", "lease"],
+    "tags": ["民事合同", "公平原则", "权利义务", "限制相称"],
+    "source": "https://www.court.gov.cn/zixun/xiangqing/233181.html"
+  },
+  {
     "id": "civil-464",
     "code": "《中华人民共和国民法典》",
     "article": "第四百六十四条",
@@ -318,5 +327,248 @@
     "text": "租赁期限届满，承租人继续使用租赁物，出租人没有提出异议的，原租赁合同继续有效，但是租赁期限为不定期。\n\n租赁期限届满，房屋承租人享有以同等条件优先承租的权利。",
     "scope": ["lease"],
     "tags": ["优先承租", "同等条件", "续租", "不定期租赁"]
+  },
+  {
+    "id": "civil-705",
+    "code": "《中华人民共和国民法典》",
+    "article": "第七百零五条",
+    "text": "条文要点。单次租赁期限最多二十年，超出的约定部分无效。期满可以续租，续租约定从续订之日起同样最多二十年。",
+    "scope": ["lease"],
+    "tags": ["租期", "续租", "租赁期限上限"],
+    "source": "https://www.court.gov.cn/zixun/xiangqing/233181.html"
+  },
+  {
+    "id": "civil-709",
+    "code": "《中华人民共和国民法典》",
+    "article": "第七百零九条",
+    "text": "条文要点。承租人应依约定使用租赁物。使用方式约定不明且无法依补充协议、合同相关条款或交易习惯确定的，按租赁物性质使用。",
+    "scope": ["lease"],
+    "tags": ["使用限制", "房屋用途", "承租人"],
+    "source": "https://www.court.gov.cn/zixun/xiangqing/233181.html"
+  },
+  {
+    "id": "civil-710",
+    "code": "《中华人民共和国民法典》",
+    "article": "第七百一十条",
+    "text": "条文要点。承租人依约定方式或按租赁物性质使用产生的正常损耗，无须赔偿。",
+    "scope": ["lease"],
+    "tags": ["正常损耗", "维修", "押金扣除"],
+    "source": "https://www.court.gov.cn/zixun/xiangqing/233181.html"
+  },
+  {
+    "id": "civil-715",
+    "code": "《中华人民共和国民法典》",
+    "article": "第七百一十五条",
+    "text": "条文要点。承租人可以在出租人同意后改良租赁物或添置物品。未经同意的，出租人可以要求恢复原状或赔偿损失。",
+    "scope": ["lease"],
+    "tags": ["装修", "改造", "恢复原状", "使用限制"],
+    "source": "https://www.court.gov.cn/zixun/xiangqing/233181.html"
+  },
+  {
+    "id": "labor-contract-17",
+    "code": "《中华人民共和国劳动合同法》",
+    "article": "第十七条",
+    "text": "条文要点。劳动合同的必备事项包括工作内容与地点、工作时间与休息休假、劳动报酬和社会保险等。双方还可约定试用期、培训、保密等事项。",
+    "scope": ["tripartite"],
+    "tags": ["岗位", "工作地点", "薪酬", "劳动报酬"],
+    "source": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_0abfdd261c03417b949df19d869add8d.html"
+  },
+  {
+    "id": "labor-contract-19",
+    "code": "《中华人民共和国劳动合同法》",
+    "article": "第十九条",
+    "text": "条文要点。劳动合同满三个月但不足一年，试用期最多一个月。合同满一年但不足三年，试用期最多两个月，期限恰好一年也适用两个月。三年以上固定期限和无固定期限劳动合同，试用期最多六个月。同一单位对同一劳动者只能约定一次。期限不足三个月或以完成任务为期限的，不能约定试用期。试用期属于劳动合同期限，只约定试用期的，该期限视为劳动合同期限。",
+    "scope": ["tripartite"],
+    "tags": ["试用期", "劳动合同期限", "试用期上限"],
+    "source": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_0abfdd261c03417b949df19d869add8d.html"
+  },
+  {
+    "id": "labor-contract-reg-15",
+    "code": "《中华人民共和国劳动合同法实施条例》",
+    "article": "第十五条",
+    "text": "条文要点。试用期工资应达到同岗最低档工资或劳动合同约定工资的80%标准之一，并同时达到用人单位所在地最低工资标准。",
+    "scope": ["tripartite"],
+    "tags": ["试用期工资", "最低工资", "试用期待遇"],
+    "source": "https://xzfg.moj.gov.cn/mobile/law/detail?LawID=284"
+  },
+  {
+    "id": "labor-contract-22",
+    "code": "《中华人民共和国劳动合同法》",
+    "article": "第二十二条",
+    "text": "条文要点。用人单位出资开展专项专业技术培训时，可以和劳动者约定服务期。违反该约定的违约金不能超过培训支出，也不能超过未履行期间应分摊的培训支出。服务期内仍可依正常工资调整机制提高劳动报酬。",
+    "scope": ["tripartite"],
+    "tags": ["服务期", "专项培训", "培训费用", "违约金"],
+    "source": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_0abfdd261c03417b949df19d869add8d.html"
+  },
+  {
+    "id": "labor-contract-23",
+    "code": "《中华人民共和国劳动合同法》",
+    "article": "第二十三条",
+    "text": "条文要点。用人单位和劳动者可在劳动合同中约定商业秘密及知识产权相关保密义务。对负保密义务者，可在劳动合同或保密协议中约定离职后的竞业限制，限制期间应按月给付经济补偿。劳动者违反约定时可依约承担违约金。",
+    "scope": ["tripartite", "internship"],
+    "tags": ["竞业限制", "保密", "按月补偿", "竞业违约金"],
+    "source": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_0abfdd261c03417b949df19d869add8d.html"
+  },
+  {
+    "id": "labor-contract-24",
+    "code": "《中华人民共和国劳动合同法》",
+    "article": "第二十四条",
+    "text": "条文要点。劳动竞业限制只适用于高级管理、高级技术及其他负有保密义务的人员。双方可依法约定限制范围、地域和期限。离职后从事同类业务的竞争限制最长为两年。",
+    "scope": ["tripartite", "internship"],
+    "tags": ["竞业", "竞业限制", "适用人员", "地域", "竞业期限"],
+    "source": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_0abfdd261c03417b949df19d869add8d.html"
+  },
+  {
+    "id": "labor-contract-25",
+    "code": "《中华人民共和国劳动合同法》",
+    "article": "第二十五条",
+    "text": "条文要点。劳动关系中，只有符合本法所列专项培训服务期或竞业限制情形，才可以约定由劳动者支付违约金。",
+    "scope": ["tripartite", "internship"],
+    "tags": ["违约金", "劳动者违约金", "服务期", "竞业限制"],
+    "source": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_0abfdd261c03417b949df19d869add8d.html"
+  },
+  {
+    "id": "labor-dispute-i-36",
+    "code": "《最高人民法院关于审理劳动争议案件适用法律问题的解释（一）》",
+    "article": "第三十六条",
+    "text": "条文要点。劳动合同或保密协议约定竞业限制但没约定离职补偿，劳动者已履行限制的，可请求按月取得离职前十二个月平均工资的30%。该数额低于劳动合同履行地最低工资时，按当地最低工资支付。",
+    "scope": ["tripartite", "internship"],
+    "tags": ["竞业", "未约定补偿", "竞业补偿", "最低工资"],
+    "source": "https://www.court.gov.cn/zixun/xiangqing/282121.html"
+  },
+  {
+    "id": "labor-dispute-ii-12",
+    "code": "《最高人民法院关于审理劳动争议案件适用法律问题的解释（二）》",
+    "article": "第十二条",
+    "text": "条文要点。用人单位在正常劳动报酬之外提供特殊待遇并约定服务期限，劳动者违约提前解除且不符合可依法单方解除的情形时，单位可请求赔偿损失。法院可按实际损失、双方过错程度和已履行年限等确定赔偿额。自2025年9月1日起施行。",
+    "scope": ["tripartite"],
+    "tags": ["服务期", "特殊待遇", "提前解除", "实际损失"],
+    "source": "https://www.court.gov.cn/zixun/xiangqing/472691.html"
+  },
+  {
+    "id": "labor-dispute-ii-13",
+    "code": "《最高人民法院关于审理劳动争议案件适用法律问题的解释（二）》",
+    "article": "第十三条",
+    "text": "条文要点。未接触或知悉用人单位的商业秘密及知识产权相关保密事项的劳动者，可请求确认竞业限制条款不生效。范围、地域或期限与所接触秘密不相称的，可请求认定超出合理比例的部分无效。自2025年9月1日起施行。",
+    "scope": ["tripartite", "internship"],
+    "tags": ["竞业限制", "商业秘密", "保密事项", "范围过宽"],
+    "source": "https://www.court.gov.cn/zixun/xiangqing/472691.html"
+  },
+  {
+    "id": "civil-procedure-35",
+    "code": "《中华人民共和国民事诉讼法》",
+    "article": "第三十五条",
+    "text": "条文要点。合同或其他财产权益争议可以书面约定由与争议有实际联系的地点的法院管辖。约定还须遵守级别管辖和专属管辖规则。",
+    "scope": ["tripartite", "internship"],
+    "tags": ["争议解决", "管辖", "协议管辖", "实际联系"],
+    "source": "https://fgw.sh.gov.cn/cmsres/ea/eae2741265f14bca80946f02d40eb9b2/92a024c6ae479837acb6fd158ea7f0f6.pdf#page=7"
+  },
+  {
+    "id": "labor-arbitration-5",
+    "code": "《中华人民共和国劳动争议调解仲裁法》",
+    "article": "第五条",
+    "text": "条文要点。属于劳动争议的，协商或调解未成等情况下，可向劳动争议仲裁委员会申请仲裁。对裁决不服的，除法律另有规定外，可以向人民法院起诉。",
+    "scope": ["tripartite", "internship"],
+    "tags": ["劳动争议", "劳动仲裁", "仲裁前置", "争议解决"],
+    "source": "https://chinajob.mohrss.gov.cn/h5/c/2022-07-15/356212.shtml"
+  },
+  {
+    "id": "internship-14",
+    "code": "《职业学校学生实习管理规定》",
+    "article": "第十四条",
+    "text": "条文要点。职业学校学生开始岗位实习前，学校、实习单位和学生须以相关部门的示范文本为基础签署实习协议，并依法履约。未按要求签协议的，不得安排岗位实习。",
+    "scope": ["internship"],
+    "tags": ["职业学校", "岗位实习", "三方主体", "签订协议"],
+    "source": "https://www.moe.gov.cn/srcsite/A07/moe_737/s3876_qt/202201/t20220121_595529.html"
+  },
+  {
+    "id": "internship-17",
+    "code": "《职业学校学生实习管理规定》",
+    "article": "第十七条",
+    "text": "条文要点。职业学校学生岗位实习应遵守工时和休息休假规定，实习单位不得安排法定节假日、休息日实习或加班、夜班，也不得安排本条所列高风险实习。专业或岗位有特殊要求且事前报主管部门备案的安排，适用本条例外。",
+    "scope": ["internship"],
+    "tags": ["实习工时", "休息", "加班", "夜班"],
+    "source": "https://www.moe.gov.cn/srcsite/A07/moe_737/s3876_qt/202201/t20220121_595529.html"
+  },
+  {
+    "id": "internship-18",
+    "code": "《职业学校学生实习管理规定》",
+    "article": "第十八条",
+    "text": "条文要点。职业学校岗位实习报酬应参考同岗标准与实际工作量、强度和时间。对已初步具备独立工作能力并相对独立参与实际工作的学生，原则上达到本单位同岗位工资的80%或最低档工资。报酬应以货币及时足额直接支付，原则上支付间隔不超过一个月。",
+    "scope": ["internship"],
+    "tags": ["岗位实习报酬", "报酬", "工资标准", "支付周期"],
+    "source": "https://www.moe.gov.cn/srcsite/A07/moe_737/s3876_qt/202201/t20220121_595529.html"
+  },
+  {
+    "id": "internship-35",
+    "code": "《职业学校学生实习管理规定》",
+    "article": "第三十五条",
+    "text": "条文要点。职业学校与实习单位应依法为实习学生安排实习责任保险，保障覆盖整个实习过程，包括意外事故和依法应赔偿的人身伤亡等。保险费不能向学生另收或从实习报酬抵扣。",
+    "scope": ["internship"],
+    "tags": ["实习责任保险", "人身意外", "保险费", "实习安全"],
+    "source": "https://www.moe.gov.cn/srcsite/A07/moe_737/s3876_qt/202201/t20220121_595529.html"
+  },
+  {
+    "id": "copyright-10",
+    "code": "《中华人民共和国著作权法》",
+    "article": "第十条",
+    "text": "条文要点。著作权包括发表、署名、修改和保护作品完整等人身权利，也包括复制、发行、展览、传播等财产权利。本条允许著作权人许可他人行使或转让其中的财产权利。",
+    "scope": ["internship"],
+    "tags": ["著作权", "作品", "署名权", "权利转让"],
+    "source": "https://www.ncac.gov.cn/xxfb/flfg/flfg_532/202103/t20210309_50530.html"
+  },
+  {
+    "id": "copyright-18",
+    "code": "《中华人民共和国著作权法》",
+    "article": "第十八条",
+    "text": "条文要点。为完成单位任务创作的职务作品，一般由作者享有著作权，单位可以在其业务范围内优先使用。作品完成后两年内，作者须经单位同意才能许可第三方按单位使用的相同方式使用。法律、合同规定及符合本条条件的特定职务作品由单位享有署名权以外的著作权。",
+    "scope": ["internship"],
+    "tags": ["职务作品", "著作权", "署名权", "成果归属"],
+    "source": "https://www.ncac.gov.cn/xxfb/flfg/flfg_532/202103/t20210309_50530.html"
+  },
+  {
+    "id": "copyright-19",
+    "code": "《中华人民共和国著作权法》",
+    "article": "第十九条",
+    "text": "条文要点。委托创作的著作权由委托双方约定。未订立合同或合同没有明确约定权利归属时，由受托创作者享有。",
+    "scope": ["internship"],
+    "tags": ["委托作品", "著作权", "成果归属", "知识产权归属"],
+    "source": "https://www.ncac.gov.cn/xxfb/flfg/flfg_532/202103/t20210309_50530.html"
+  },
+  {
+    "id": "patent-6",
+    "code": "《中华人民共和国专利法》",
+    "article": "第六条",
+    "text": "条文要点。执行单位任务或主要使用单位物质技术条件完成的发明通常属于职务发明，专利申请权归单位。非职务发明的申请权归发明人或设计人。利用单位物质技术条件完成并另有归属合同的，按约定处理。",
+    "scope": ["internship"],
+    "tags": ["职务发明", "专利", "成果归属", "知识产权归属"],
+    "source": "https://www.cnipa.gov.cn/art/2020/11/23/art_97_155167.html"
+  },
+  {
+    "id": "housing-lease-9",
+    "code": "《住房租赁条例》",
+    "article": "第九条",
+    "text": "条文要点。出租人应出示身份证明、产权证书或其他合法出租权证明，并配合承租人核实。出租人还应核验承租人身份，不能擅自进入住房，承租人同意或依法可进入的除外。本条例自2025年9月15日起适用于城镇国有土地上的住房租赁，保障性住房另有国家规定的从其规定。",
+    "scope": ["lease"],
+    "tags": ["出租权", "房屋权属", "授权出租", "身份证明"],
+    "source": "https://xzfg.moj.gov.cn/front/law/detail?LawID=1774"
+  },
+  {
+    "id": "housing-lease-10",
+    "code": "《住房租赁条例》",
+    "article": "第十条",
+    "text": "条文要点。出租人收取押金时，合同须明确押金数额、返还时间和扣减情形。约定以外的扣减需要正当理由。本条例自2025年9月15日起适用于城镇国有土地上的住房租赁，保障性住房另有国家规定的从其规定。",
+    "scope": ["lease"],
+    "tags": ["押金", "押金退还", "退还期限", "押金扣减"],
+    "source": "https://xzfg.moj.gov.cn/front/law/detail?LawID=1774"
+  },
+  {
+    "id": "housing-lease-12",
+    "code": "《住房租赁条例》",
+    "article": "第十二条",
+    "text": "条文要点。出租人依法解除住房租赁合同时须通知承租人并留出合理腾退时间，不得以暴力、威胁或其他非法手段逼迫解约或腾退。本条例自2025年9月15日起适用于城镇国有土地上的住房租赁，保障性住房另有国家规定的从其规定。",
+    "scope": ["lease"],
+    "tags": ["提前解约", "通知期限", "腾退", "强制退租"],
+    "source": "https://xzfg.moj.gov.cn/front/law/detail?LawID=1774"
   }
 ]

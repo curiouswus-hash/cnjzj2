@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type PointerEvent } from 'react';
+import { selfCheckDimension } from '@/lib/agent/plan-rules';
 import { getReviewDecision, maxChallengeCount } from '@/lib/challenge';
 import { useReviewStore } from '@/lib/store/review';
 import type { RiskItem, Statute } from '@/lib/types';
@@ -15,6 +16,8 @@ const levelStyles = {
 
 type Props = {
   risk: RiskItem;
+  dimensionName?: string;
+  mobileLayout: boolean;
   active: boolean;
   onLocate: () => void;
   onChallenge: (reason: string) => Promise<void>;
@@ -24,7 +27,7 @@ function formatStatute({ code, article, text }: Statute) {
   return `${code}${article}。${text}`;
 }
 
-export default function RiskCard({ risk, active, onLocate, onChallenge }: Props) {
+export default function RiskCard({ risk, dimensionName, mobileLayout, active, onLocate, onChallenge }: Props) {
   const isPhoto = useReviewStore((state) => state.sourceMode === 'image');
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [challengeOpen, setChallengeOpen] = useState(false);
@@ -37,6 +40,9 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
   const detailsId = `risk-${risk.id}-details`;
   const historyOpen = historyVisibility !== null;
   const style = levelStyles[risk.level];
+  const compact = risk.level === 'high';
+  const collapsible = compact || mobileLayout;
+  const expanded = !collapsible || detailsExpanded;
   const checking = risk.status === 'challenged';
   const decision = getReviewDecision(risk);
   const retracted = decision === 'retract';
@@ -48,6 +54,7 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
   const photoLocation = approxPage !== undefined && approxPercent !== undefined
     ? `拍照识别 · 第 ${approxPage} 页 · 约 ${Math.round(approxPercent * 100)}% 位置`
     : null;
+  const hasQuickLocation = exactLocation || (compact && isPhoto && photoLocation !== null);
   const atLimit = challengeCount >= maxChallengeCount;
   const canChallenge = !checking && !atLimit;
   const challengeLabel = atLimit
@@ -55,6 +62,7 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
     : challengeCount > 0 ? '仍不对？再说一次' : '这里判断不对？';
   const supplementalStatute = upheld ? risk.review?.newStatute : undefined;
   const basisStatute = risk.statute ?? supplementalStatute;
+  const isSelfCheck = risk.dimensionId === selfCheckDimension.id;
   const evidenceLabel = isPhoto
     ? basisStatute ? '有法条依据' : ''
     : exactLocation ? basisStatute ? '原文已定位 · 有法条依据' : '原文已定位' : '未能定位原文';
@@ -72,7 +80,7 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
 
   function handleCardClick() {
     if (checking || window.getSelection()?.type === 'Range') return;
-    if (window.innerWidth <= 900) toggleDetails();
+    if (collapsible) toggleDetails();
     else if (canLocate) onLocate();
   }
 
@@ -92,43 +100,53 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
     <div className="relative">
       <article
         aria-labelledby={`risk-${risk.id}-title`}
+        data-risk-level={risk.level}
         data-risk-status={risk.status}
         onClick={handleCardClick}
-        className={`relative rounded-control border border-l-[3px] bg-surface px-3 py-2.5 text-auxiliary mobile:py-1.5 ${retracted ? 'border-l-border' : style.border} ${
+        className={`relative rounded-control border border-l-[3px] bg-surface px-3 text-auxiliary ${compact ? 'py-1' : 'py-2.5 mobile:py-1.5'} ${retracted ? 'border-l-border' : style.border} ${
           active ? 'border-primary' : 'border-border'
-        } ${canLocate ? 'cursor-pointer hover:border-y-primary/50 hover:border-r-primary/50' : ''} mobile:cursor-pointer`}
+        } ${canLocate || collapsible ? 'cursor-pointer hover:border-y-primary/50 hover:border-r-primary/50' : ''}`}
       >
         <div className={retracted ? 'opacity-[0.55]' : undefined}>
-          <header className={`flex items-baseline gap-2 mobile:items-center ${retracted ? 'pr-20 mobile:pr-0' : ''}`}>
-            <span className={`shrink-0 rounded px-1.5 py-0.5 font-semibold ${style.badge}`}>{style.label}</span>
-            <h3 id={`risk-${risk.id}-title`} className={`min-w-0 break-words text-body font-semibold text-primary-dark ${retracted ? 'line-through' : ''} ${detailsExpanded ? '' : 'mobile:line-clamp-2'}`}>
+          <header className={`flex gap-2 ${collapsible ? 'items-center' : 'items-baseline'} ${retracted && !collapsible ? 'pr-20' : ''}`}>
+            {!compact && <span className={`shrink-0 rounded px-1.5 py-0.5 font-semibold ${style.badge}`}>{style.label}</span>}
+            {compact && retracted && <span className="shrink-0 text-risk-info">已撤回</span>}
+            <h4 id={`risk-${risk.id}-title`} className={`min-w-0 break-words text-body font-semibold text-primary-dark ${retracted ? 'line-through' : ''} ${!compact && !expanded ? 'line-clamp-2' : ''}`}>
               {risk.title}
-            </h3>
-            <div className="ml-auto hidden shrink-0 items-center gap-1 mobile:flex">
-              {exactLocation && (
+            </h4>
+            {collapsible && (
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                {hasQuickLocation && (
+                  <button
+                    type="button"
+                    title={photoLocation ?? undefined}
+                    disabled={checking}
+                    onClick={(event) => { event.stopPropagation(); onLocate(); }}
+                    className={`rounded-control border border-border px-2 font-semibold text-primary enabled:hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${compact ? 'min-h-9' : ''}`}
+                  >
+                    定位
+                  </button>
+                )}
                 <button
                   type="button"
+                  aria-label={expanded ? '收起结论详情' : '展开结论详情'}
+                  aria-controls={detailsId}
+                  aria-expanded={expanded}
                   disabled={checking}
-                  onClick={(event) => { event.stopPropagation(); onLocate(); }}
-                  className="rounded-control border border-border px-2 font-semibold text-primary enabled:hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                  onClick={(event) => { event.stopPropagation(); toggleDetails(); }}
+                  className={`rounded-control px-2 text-primary hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${compact ? 'min-h-9' : ''}`}
                 >
-                  定位
+                  {expanded ? '收起' : '展开'}
                 </button>
-              )}
-              <button
-                type="button"
-                aria-label={detailsExpanded ? '收起结论详情' : '展开结论详情'}
-                aria-controls={detailsId}
-                aria-expanded={detailsExpanded}
-                disabled={checking}
-                onClick={(event) => { event.stopPropagation(); toggleDetails(); }}
-                className="rounded-control px-2 text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                {detailsExpanded ? '收起' : '展开'}
-              </button>
-            </div>
+              </div>
+            )}
           </header>
-          {isPhoto && (photoLocation ? (
+          {risk.exaggerated && (
+            <p className={`mt-1 break-words font-medium ${retracted ? 'text-black' : 'text-risk-medium'}`}>
+              结论可能超出引文范围，请核对原文中的条件和限定
+            </p>
+          )}
+          {isPhoto && (!compact || expanded) && (photoLocation ? (
             <button
               type="button"
               disabled={checking}
@@ -140,16 +158,16 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
           ) : (
             <p className="mt-1 text-risk-info">拍照识别 · 位置未能确认</p>
           ))}
-          {!detailsExpanded && (
-            <p className="hidden break-words text-risk-info mobile:my-0.5 mobile:line-clamp-2">{risk.issue}</p>
+          {!compact && !expanded && (
+            <p className="my-0.5 line-clamp-2 break-words text-risk-info">{risk.issue}</p>
           )}
-          <div id={detailsId} className={detailsExpanded ? undefined : 'mobile:hidden'}>
+          <div id={detailsId} hidden={!expanded}>
             {!isPhoto && !exactLocation && <p className="mt-1 text-risk-info">该结论未能精确定位到原文，请人工核对</p>}
             <div className="my-2 flex items-start gap-2 rounded-r-control border-l-2 border-l-quote-line bg-quote px-2.5 py-2">
               <blockquote className="min-w-0 flex-1 whitespace-pre-line break-words font-serif text-body text-gray-800">
                 {risk.quote}
               </blockquote>
-              {exactLocation && (
+              {exactLocation && !collapsible && (
                 <button
                   type="button"
                   disabled={checking}
@@ -162,8 +180,8 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
             </div>
             <dl className="grid grid-cols-[26px_minmax(0,1fr)] gap-x-2 gap-y-1 break-words mobile:grid-cols-1 mobile:gap-y-0 mobile:[&>dd+dt]:mt-1.5">
               <dt className="font-semibold text-primary-dark">依据</dt>
-              <dd data-basis={basisStatute ? 'statute' : 'general'}>
-                {basisStatute ? formatStatute(basisStatute) : '一般法律原理 · 未引用法条'}
+              <dd data-basis={basisStatute ? 'statute' : isSelfCheck ? 'contract' : 'general'}>
+                {basisStatute ? formatStatute(basisStatute) : isSelfCheck ? '合同原文对照' : '一般法律原理 · 未引用法条'}
               </dd>
               {risk.statute && supplementalStatute && (
                 <>
@@ -185,13 +203,14 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
         </div>
         {challengeError && <p role="alert" className="mt-2 break-words text-risk-high">{challengeError}</p>}
         <footer
+          hidden={compact && !expanded}
           className="mt-2 cursor-auto border-t border-border pt-2 mobile:mt-1.5 mobile:pt-1"
           onPointerLeave={() => setHistoryVisibility((current) => current === 'hover' ? null : current)}
         >
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mobile:gap-y-2">
             {statusLabel && <span className={reviewed ? 'font-medium text-black' : 'text-risk-info'}>{statusLabel}</span>}
             <div
-              className={`ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 mobile:w-full mobile:grid-cols-2 mobile:items-stretch mobile:gap-2 ${detailsExpanded ? 'mobile:grid' : 'mobile:hidden'}`}
+              className={`ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 mobile:w-full mobile:grid-cols-2 mobile:items-stretch mobile:gap-2 ${expanded ? 'mobile:grid' : 'mobile:hidden'}`}
               onPointerEnter={atLimit ? previewHistory : undefined}
               onClick={(event) => event.stopPropagation()}
             >
@@ -247,7 +266,7 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
               id={historyId}
               hidden={!historyOpen}
               onClick={(event) => event.stopPropagation()}
-              className={`mt-2 space-y-1.5 rounded-control bg-page px-2.5 py-2 ${detailsExpanded ? '' : 'mobile:hidden'}`}
+              className={`mt-2 space-y-1.5 rounded-control bg-page px-2.5 py-2 ${expanded ? '' : 'mobile:hidden'}`}
             >
               {challengeHistory.map(({ order, reason, decision }) => (
                 <li key={order} className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-2">
@@ -262,6 +281,7 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
             <RiskNegotiationDialog risk={risk} onClose={() => setNegotiationOpen(false)} />
           )}
           <p className="mt-1 text-[11px] leading-4 text-risk-info">
+            {dimensionName && `${dimensionName} · `}
             {isPhoto ? '拍照识别，位置仅供参考' : '文字版，位置精确'}
           </p>
         </footer>
@@ -280,7 +300,7 @@ export default function RiskCard({ risk, active, onLocate, onChallenge }: Props)
           />
         )}
       </article>
-      {retracted && (
+      {retracted && !compact && (
         <span className="pointer-events-none absolute right-3 top-3 -rotate-[3.5deg] rounded-control border-2 border-risk-high bg-surface px-1.5 py-0.5 text-body font-bold text-risk-high mobile:hidden">
           已修正
         </span>

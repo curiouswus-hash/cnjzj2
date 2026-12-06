@@ -3,6 +3,7 @@ import { chat, LLMError } from '@/lib/llm/client';
 import { ChallengeResultSchema, type ChallengeResult } from '@/lib/llm/schema';
 import { getStatuteId, searchStatutes } from '@/lib/rag/statutes';
 import type { ChallengeHistoryEntry, ContractType, RiskItem, StatuteSearchTrace } from '@/lib/types';
+import { selfCheckDimension } from './plan-rules';
 import { CHALLENGER_PROMPT } from './prompts';
 
 const DISALLOWED_REPLY = /(?:理解|解读)(?:有误|有偏差|偏差)|(?:误读|读错)了?原文|看漏了?条款|您的意见已收到/u;
@@ -15,9 +16,13 @@ export async function challengeRisk({ risk, userReason, history, fullText, contr
   contractType: ContractType;
 }, onSearch?: (trace: StatuteSearchTrace) => void): Promise<ChallengeResult> {
   const query = `${risk.title} ${userReason}`;
-  const newStatutes = searchStatutes(query, contractType, 3)
+  const isSelfCheck = risk.dimensionId === selfCheckDimension.id;
+  const newStatutes = isSelfCheck ? [] : searchStatutes(query, contractType, 3)
     .map((statute) => ({ ...statute, id: getStatuteId(statute) }));
-  onSearch?.({ query, count: newStatutes.length });
+  if (!isSelfCheck) onSearch?.({ query, count: newStatutes.length });
+  const prompt = isSelfCheck
+    ? CHALLENGER_PROMPT + '\n本条是合同自检结论。仅对照 issue 中的两处合同原文及上下文判断冲突是否成立。维持时在最后一段分别引用两处原文，不进行法律评价或引用法条。'
+    : CHALLENGER_PROMPT;
   const { challengeCount, challengeHistory, ...originalFinding } = risk;
   const historyLines = history.map(({ order, reason, decision, reply }) => {
     const verdict = decision === 'uphold' ? 'upheld' : 'retracted';
@@ -42,7 +47,7 @@ export async function challengeRisk({ risk, userReason, history, fullText, contr
       const raw = await chat([
         {
           role: 'system',
-          content: CHALLENGER_PROMPT + (attempt === 0 ? '' : `\n${lengthFeedback}请按要求重写有效 JSON，reason 写到 100 至 125 字。维持分三段，每段一句，末段只引最关键的短句。撤回要指出错误和正确的判断标准。回复须与历史有别。`),
+          content: prompt + (attempt === 0 ? '' : `\n${lengthFeedback}请按要求重写有效 JSON，reason 写到 100 至 125 字。维持分三段，每段一句，末段只保留必要的短引文。撤回要指出错误和正确的判断标准。回复须与历史有别。`),
         },
         { role: 'user', content: input },
       ], { json: true, retryInvalidOutput: false });

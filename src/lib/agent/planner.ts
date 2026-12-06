@@ -1,59 +1,35 @@
-import { z } from 'zod';
 import type { ContractType, ReviewPlan } from '@/lib/types';
-import { chat, LLMError } from '@/lib/llm/client';
-import { ContractTypeSchema, PlanSchema, toReviewPlan } from '@/lib/llm/schema';
-import { detectContractType } from './plan-rules';
-import { CONTRACT_TYPE_PROMPT, PLANNER_PROMPT } from './prompts';
+import { toReviewPlan } from '@/lib/llm/schema';
+import { detectContractType, reviewDimensionNames, type ReviewDimensionName } from './plan-rules';
 
-const REQUIRED_DIMENSIONS = {
-  tripartite: ['主体资格', '协议生效与备案', '违约金与服务期', '户口档案与报到', '解除与争议'],
-  internship: ['实习性质与主体', '报酬与工时', '安全与保险', '成果归属与保密', '解除与违约'],
-  lease: ['房屋权属与转租', '押金与退还', '租金与调整', '维修责任', '提前解约与违约'],
-} satisfies Record<ContractType, string[]>;
+const reviewReasons = {
+  主体与签署效力: '核对签约各方的身份、签章要求和协议生效条件。',
+  服务期与违约金: '核对服务期限、提前离职的限制和应付违约金。',
+  岗位薪酬与试用期: '核对约定岗位、薪酬标准和试用期安排。',
+  户口档案与报到: '核对户口档案的办理责任和报到要求。',
+  解除权与条件: '核对各方解除协议的条件、通知期限和后果。',
+  竞业限制与保密: '核对竞业限制和保密义务的范围与期限。',
+  违约救济与争议: '核对违约后的救济途径和争议处理方式。',
+  实习性质与三方主体: '核对实习性质与学生、学校、实习单位的责任。',
+  报酬与工时: '核对报酬、支付安排、工作时间和休息。',
+  安全与保险: '核对安全保护、保险保障和意外责任。',
+  成果与知识产权归属: '核对实习成果归属和授权使用范围。',
+  保密与竞业: '核对实习期间及结束后的保密与竞业义务。',
+  解除与终止: '核对实习协议的解除条件、通知和终止手续。',
+  违约责任与争议解决: '核对违约责任、处理方式和争议解决途径。',
+  主体与房屋权属: '核对签约主体、出租资格和房屋权属约定。',
+  租期与续租: '核对租赁起止时间、续租条件和通知要求。',
+  租金与调整机制: '核对租金金额、支付方式和调价规则。',
+  押金与退还: '核对押金金额、扣款条件和退还期限。',
+  维修与费用分担: '核对维修责任和房屋相关费用如何分担。',
+  转租与使用限制: '核对住房用途、转租和使用限制。',
+  提前解约与违约责任: '核对提前解约的条件和各方违约责任。',
+} satisfies Record<ReviewDimensionName, string>;
 
-const ClassificationSchema = z.object({ contractType: ContractTypeSchema.nullable() });
+export function generatePlan(fullText: string, hint?: ContractType): ReviewPlan | null {
+  const contractType = hint ?? detectContractType(fullText);
+  if (!contractType) return null;
 
-async function requestJson(system: string, fullText: string): Promise<unknown> {
-  try {
-    const raw = await chat([
-      { role: 'system', content: system },
-      { role: 'user', content: JSON.stringify({ contractText: fullText }) },
-    ], { json: true, retryInvalidOutput: false });
-    return JSON.parse(raw);
-  } catch (error) {
-    if (error instanceof LLMError && error.kind === 'parse') return undefined;
-    throw error;
-  }
-}
-
-async function classifyContract(fullText: string): Promise<ContractType> {
-  const result = ClassificationSchema.safeParse(await requestJson(CONTRACT_TYPE_PROMPT, fullText));
-  if (result.success && result.data.contractType) return result.data.contractType;
-  throw new LLMError('无法判断合同类型，请通过 contractType 指定合同类型。', 'parse');
-}
-
-export async function generatePlan(fullText: string, hint?: ContractType): Promise<ReviewPlan> {
-  const contractType = hint ?? detectContractType(fullText) ?? await classifyContract(fullText);
-  const required = REQUIRED_DIMENSIONS[contractType];
-  let prompt = `${PLANNER_PROMPT}\n合同类型为 ${contractType}。\n必查维度如下。\n${required.join('\n')}`;
-  if (contractType === 'lease') prompt += '\n租赁合同的审查计划不得出现「试用期」或「户口」。';
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const output = await requestJson(prompt, fullText);
-    const result = PlanSchema.safeParse(
-      typeof output === 'object' && output !== null ? { ...output, contractType } : undefined,
-    );
-    if (result.success) {
-      const { dimensions } = result.data;
-      const coversChecklist = dimensions.length === required.length
-        && required.every((name) => dimensions.some((dimension) => dimension.name === name));
-      const hasUnrelatedTopics = contractType === 'lease'
-        && dimensions.some(({ reason }) => /试用期|户口/.test(reason));
-      if (coversChecklist && !hasUnrelatedTopics) return toReviewPlan(result.data);
-    }
-
-    prompt += '\n上一次输出未通过校验。请按清单完整输出，每项恰好一次，并为每项填写有效的 reason。';
-  }
-
-  throw new LLMError('审查计划未通过校验，请稍后重试。', 'parse');
+  const dimensions = reviewDimensionNames[contractType].map((name) => ({ name, reason: reviewReasons[name] }));
+  return toReviewPlan({ contractType, dimensions });
 }

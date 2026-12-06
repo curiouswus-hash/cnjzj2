@@ -90,6 +90,7 @@ export type RiskItem = {
   id: string;
   dimensionId: string;
   level: RiskLevel;
+  exaggerated?: boolean;
   title: string;
   quote: string;
   quoteRange: { start: number; end: number } | null;

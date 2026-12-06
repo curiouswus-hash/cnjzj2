@@ -1,6 +1,7 @@
 import type { RiskItem, RiskLevel } from '@/lib/types';
 
-type RankedRisk = Pick<RiskItem, 'level' | 'issue'>;
+type RiskWithLevel = Pick<RiskItem, 'level'>;
+type RankedRisk = RiskWithLevel & Pick<RiskItem, 'issue'>;
 type LocatedRisk = RankedRisk & Pick<RiskItem, 'title' | 'quoteRange' | 'requiredKeyword'>;
 
 const LEVEL_PRIORITY: Record<RiskLevel, number> = { high: 3, medium: 2, info: 1 };
@@ -11,8 +12,17 @@ function countConcreteDetails(issue: string): number {
   return new Set(issue.match(CONCRETE_DETAILS) ?? []).size;
 }
 
+export function compareRiskLevel(first: RiskWithLevel, second: RiskWithLevel): number {
+  return LEVEL_PRIORITY[second.level] - LEVEL_PRIORITY[first.level];
+}
+
+export function compareRiskOrder(first: Pick<RiskItem, 'level' | 'quoteRange'>, second: Pick<RiskItem, 'level' | 'quoteRange'>): number {
+  return compareRiskLevel(first, second)
+    || (first.quoteRange?.start ?? Number.MAX_SAFE_INTEGER) - (second.quoteRange?.start ?? Number.MAX_SAFE_INTEGER);
+}
+
 export function compareRiskPriority(first: RankedRisk, second: RankedRisk): number {
-  return LEVEL_PRIORITY[second.level] - LEVEL_PRIORITY[first.level]
+  return compareRiskLevel(first, second)
     || countConcreteDetails(second.issue) - countConcreteDetails(first.issue)
     || second.issue.replace(/\s/g, '').length - first.issue.replace(/\s/g, '').length;
 }
@@ -54,7 +64,7 @@ export function summarizeRisks<T extends LocatedRisk>(risks: readonly T[]): T[] 
   let ordinary = candidates.filter((candidate) => !candidate.risk.requiredKeyword
     && !required.some((other) => isDuplicate(other, candidate) && compareCandidates(other, candidate) < 0));
 
-  for (let count = 0; count < 8 && ordinary.length > 0; count += 1) {
+  while (ordinary.length > 0) {
     const best = ordinary.reduce((first, second) => compareCandidates(first, second) < 0 ? first : second);
     keptIndexes.add(best.index);
     ordinary = ordinary.filter((candidate) => candidate !== best && !isDuplicate(best, candidate));

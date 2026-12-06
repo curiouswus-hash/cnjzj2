@@ -1,21 +1,16 @@
 'use client';
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { forwardRef, useImperativeHandle, useLayoutEffect, useState, type ReactNode } from 'react';
+import { otherReviewDimension, selfCheckDimension } from '@/lib/agent/plan-rules';
 import { useReviewStore } from '@/lib/store/review';
-import type { ReviewDimension, RiskItem } from '@/lib/types';
+import type { ReviewDimension, RiskItem, RiskLevel } from '@/lib/types';
 import RiskCard from './RiskCard';
 
-const dimensionHighlightDuration = 1_500;
-const riskHighlight = {
+const defaultMediumCount = 5;
+const jumpHighlight = {
   audit: { duration: 2_000, ring: 'ring-2 ring-primary' },
+  dimension: { duration: 1_500, ring: 'ring-2 ring-primary' },
   uncertainty: { duration: 1_500, ring: 'ring-2 ring-ink3' },
-};
-
-const indicatorStyles = {
-  pending: 'bg-ink3',
-  running: 'animate-spin border-2 border-primary border-t-transparent motion-reduce:animate-none',
-  found: 'bg-primary',
-  checked: 'bg-success',
 };
 
 export type RiskListHandle = {
@@ -23,8 +18,7 @@ export type RiskListHandle = {
   focusDimension: (dimensionId: string, toggle: boolean) => void;
 };
 
-type DimensionTarget = { dimensionId: string };
-type RiskTarget = { riskId: string; source: keyof typeof riskHighlight };
+type JumpTarget = { elementId: string; source: keyof typeof jumpHighlight };
 
 type Props = {
   dimensions: ReviewDimension[];
@@ -32,7 +26,7 @@ type Props = {
   activeId: string | null;
   auditExpanded: boolean;
   mobileLayout: boolean;
-  afterGroups?: ReactNode;
+  afterFindings?: ReactNode;
   onLocate: (risk: RiskItem) => void;
   onChallenge: (risk: RiskItem, reason: string) => Promise<void>;
 };
@@ -43,208 +37,231 @@ function compareQuotePosition({ quoteRange: first }: RiskItem, { quoteRange: sec
   return first.start - second.start;
 }
 
+function Chevron({ expanded }: { expanded: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`size-1.5 shrink-0 border-b border-r border-current ${expanded ? '-translate-y-px rotate-45' : '-rotate-45'}`}
+    />
+  );
+}
+
 const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
-  { dimensions, risks, activeId, auditExpanded, mobileLayout, afterGroups, onLocate, onChallenge },
+  { dimensions, risks, activeId, auditExpanded, mobileLayout, afterFindings, onLocate, onChallenge },
   ref,
 ) {
-  const [collapsedIds, setCollapsedIds] = useState<string[]>([]);
-  const [riskTarget, setRiskTarget] = useState<RiskTarget | null>(null);
-  const [highlightedRisk, setHighlightedRisk] = useState<RiskTarget | null>(null);
-  const [dimensionTarget, setDimensionTarget] = useState<DimensionTarget | null>(null);
-  const pendingDimension = useRef<DimensionTarget | null>(null);
-  const dimensionHighlight = useRef<Animation | null>(null);
-  const risksByDimension = new Map<string, RiskItem[]>();
+  const [mediumExpanded, setMediumExpanded] = useState(false);
+  const [infoExpanded, setInfoExpanded] = useState(false);
+  const [target, setTarget] = useState<JumpTarget | null>(null);
+  const [highlighted, setHighlighted] = useState<JumpTarget | null>(null);
+  const dimensionsById = new Map(dimensions.map((dimension) => [dimension.id, dimension]));
+  const byLevel: Record<RiskLevel, RiskItem[]> = { high: [], medium: [], info: [] };
+  for (const risk of [...risks].sort(compareQuotePosition)) {
+    if (dimensionsById.get(risk.dimensionId)?.status === 'done') byLevel[risk.level].push(risk);
+  }
+  const { high, medium, info } = byLevel;
+  const extraMedium = medium.slice(defaultMediumCount);
+  const orderedRisks = [...high, ...medium, ...info];
+  const firstRiskByDimension = new Map<string, RiskItem>();
+  for (const risk of orderedRisks) {
+    if (!firstRiskByDimension.has(risk.dimensionId)) firstRiskByDimension.set(risk.dimensionId, risk);
+  }
+  const uncertainRisks = [...medium, ...info].filter(({ confidence, quoteRange }) => confidence === 'low' && quoteRange === null);
+  const usesClassification = dimensionsById.has(otherReviewDimension.id);
 
-  for (const risk of risks) {
-    const group = risksByDimension.get(risk.dimensionId);
-    if (group) group.push(risk);
-    else risksByDimension.set(risk.dimensionId, [risk]);
+  function jumpTo(elementId: string, source: JumpTarget['source']) {
+    setHighlighted(null);
+    setTarget({ elementId, source });
   }
 
-  // Summarize the conclusions that have a card in a finished group, including collapsed groups.
-  const uncertainRisks = dimensions.flatMap(({ id, status }) => {
-    const group = risksByDimension.get(id);
-    if (status !== 'done' || !group) return [];
-    return group.filter(({ confidence, quoteRange, level }) => confidence === 'low' && quoteRange === null && level !== 'high');
-  });
-
-  const showRisk = useCallback(({ id, dimensionId }: RiskItem, source: RiskTarget['source']) => {
-    setCollapsedIds((current) => current.filter((item) => item !== dimensionId));
-    setHighlightedRisk(null);
-    setRiskTarget({ riskId: id, source });
-  }, []);
+  function showRisk(risk: RiskItem, source: JumpTarget['source']) {
+    if (risk.level === 'info') setInfoExpanded(true);
+    if (extraMedium.some(({ id }) => id === risk.id)) setMediumExpanded(true);
+    jumpTo(`risk-${risk.id}`, source);
+  }
 
   useImperativeHandle(ref, () => ({
     locateRisk(riskId) {
-      const risk = risks.find(({ id }) => id === riskId);
+      const risk = orderedRisks.find(({ id }) => id === riskId);
       if (risk) showRisk(risk, 'audit');
     },
     focusDimension(dimensionId, toggle) {
       const { focusedDimensionId, setFocusedDimensionId } = useReviewStore.getState();
-      if (toggle && (pendingDimension.current?.dimensionId ?? focusedDimensionId) === dimensionId) {
-        pendingDimension.current = null;
-        setDimensionTarget(null);
+      if (toggle && focusedDimensionId === dimensionId) {
+        setTarget(null);
+        setHighlighted(null);
         setFocusedDimensionId(null);
-        dimensionHighlight.current?.cancel();
-        dimensionHighlight.current = null;
         return;
       }
-
-      setCollapsedIds((current) => current.filter((id) => id !== dimensionId));
-      const target = { dimensionId };
-      pendingDimension.current = target;
-      setDimensionTarget(target);
+      setFocusedDimensionId(dimensionId);
+      const risk = firstRiskByDimension.get(dimensionId);
+      if (risk) showRisk(risk, 'dimension');
+      else jumpTo(`risk-dimension-${dimensionId}`, 'dimension');
     },
-  }), [risks, showRisk]);
+  }));
 
   useLayoutEffect(() => {
-    if (!dimensionTarget) return;
-    const frame = window.requestAnimationFrame(() => {
-      if (pendingDimension.current !== dimensionTarget) return;
-      pendingDimension.current = null;
-
-      const { dimensionId } = dimensionTarget;
-      const group = document.getElementById(`risk-dimension-${dimensionId}`);
-      const header = group?.querySelector('header');
-      if (!group || !header) return;
-
-      // The section marks the header's original position while the header is sticky.
-      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      group.scrollIntoView({ block: 'start', inline: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
-      if (mobileLayout) header.querySelector('button')?.focus({ preventScroll: true });
-      const previousHighlight = dimensionHighlight.current;
-      dimensionHighlight.current = header.animate({
-        backgroundColor: ['var(--dimension-surface)', 'var(--dimension-highlight)', 'var(--dimension-surface)'],
-      }, { duration: dimensionHighlightDuration, easing: 'ease-in-out' });
-      useReviewStore.getState().setFocusedDimensionId(dimensionId);
-      previousHighlight?.cancel();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [dimensionTarget, mobileLayout]);
-
-  useEffect(() => () => dimensionHighlight.current?.cancel(), []);
-
-  useEffect(() => {
-    if (!riskTarget) return;
-    const { riskId, source } = riskTarget;
+    if (!target) return;
     let timer: number | undefined;
     const frame = window.requestAnimationFrame(() => {
-      const card = document.getElementById(`risk-${riskId}`);
-      if (!card) return;
-      const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-      if (source === 'uncertainty' || window.innerWidth <= 900) card.focus({ preventScroll: true });
-      card.scrollIntoView({ block: 'start', inline: 'nearest', behavior });
-      setHighlightedRisk(riskTarget);
-      timer = window.setTimeout(() => setHighlightedRisk(null), riskHighlight[source].duration);
+      const element = document.getElementById(target.elementId);
+      if (!element) return;
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (target.source !== 'dimension' || mobileLayout) element.focus({ preventScroll: true });
+      element.scrollIntoView({ block: 'start', inline: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+      setHighlighted(target);
+      timer = window.setTimeout(() => setHighlighted(null), jumpHighlight[target.source].duration);
     });
     return () => {
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [riskTarget]);
+  }, [target, mobileLayout]);
+
+  function highlightClass(elementId: string) {
+    return highlighted?.elementId === elementId ? jumpHighlight[highlighted.source].ring : '';
+  }
+
+  function renderCards(items: RiskItem[], contentId?: string, expanded = true) {
+    return (
+      <ul id={contentId} hidden={!expanded} className={items[0]?.level === 'high' ? 'space-y-1.5' : 'space-y-2.5'}>
+        {expanded && items.map((risk) => {
+          const elementId = `risk-${risk.id}`;
+          return (
+            <li
+              key={risk.id}
+              id={elementId}
+              tabIndex={-1}
+              data-audit-highlight={(highlighted?.elementId === elementId && highlighted.source === 'audit') || undefined}
+              data-uncertain-highlight={(highlighted?.elementId === elementId && highlighted.source === 'uncertainty') || undefined}
+              className={`risk-enter scroll-mt-3 rounded-control focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-ink3 ${highlightClass(elementId)}`}
+            >
+              <RiskCard
+                risk={risk}
+                dimensionName={dimensionsById.get(risk.dimensionId)?.name}
+                mobileLayout={mobileLayout}
+                active={activeId === risk.id}
+                onLocate={() => onLocate(risk)}
+                onChallenge={(reason) => onChallenge(risk, reason)}
+              />
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
 
   const uncertaintyHeading = uncertainRisks.some(({ statute, review }) => statute || review?.newStatute)
-    ? '以下结论未能定位原文，建议人工核对'
-    : '以下结论缺少法条依据，建议人工核对';
-  const uncertainty = uncertainRisks.length > 0 && (
-    <section
-      aria-labelledby="uncertain-risks-title"
-      className="mx-3 mb-2.5 mt-1 rounded-control border border-l-[3px] border-border border-l-ink3 bg-quote px-3 py-2.5 text-risk-info mobile:mt-3"
-    >
-      <h3 id="uncertain-risks-title" className="text-body font-semibold">{uncertaintyHeading}</h3>
-      <ul className="mt-1.5 divide-y divide-border">
-        {uncertainRisks.map((risk) => (
-          <li key={risk.id} className="flex min-h-8 items-center gap-2 py-0.5">
-            <span title={risk.title} className="min-w-0 flex-1 truncate text-auxiliary">{risk.title}</span>
-            <button
-              type="button"
-              aria-label={`查看「${risk.title}」`}
-              aria-controls={`risk-group-${risk.dimensionId}`}
-              onClick={() => showRisk(risk, 'uncertainty')}
-              className="shrink-0 rounded-control border border-border px-2.5 py-0.5 text-auxiliary font-medium hover:bg-page hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink3"
-            >
-              查看
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
+    ? '未能定位原文的结论'
+    : '缺少法条依据的结论';
 
   return (
-    <div aria-live="polite" className={`min-h-24 flex-1 overflow-y-auto [scrollbar-gutter:stable] mobile:min-h-0 mobile:flex-none mobile:overflow-visible mobile:pb-3 ${auditExpanded ? 'pb-[200px]' : 'pb-[44px]'}`}>
-      {!mobileLayout && uncertainty}
-      {dimensions.map(({ id, name, status, checkedKeywordCount, missingKeywords, error }) => {
-        const group = risksByDimension.get(id) ?? [];
-        const expanded = !collapsedIds.includes(id);
-        const done = status === 'done';
-        const doneWithoutRisks = done && group.length === 0;
-        const doneWithRisks = done && group.length > 0;
-        const indicator = done ? (doneWithoutRisks ? 'checked' : 'found') : status;
-        const stateLabel = status === 'pending' ? '待执行' : status === 'running' ? '审查中' : '已完成';
-        const contentId = `risk-group-${id}`;
-
-        return (
-          <section key={id} id={`risk-dimension-${id}`} data-dimension-id={id} data-dimension-status={status}>
-            <header className="sticky top-0 z-10 h-9 border-b border-border bg-surface hover:bg-primary-light [--dimension-surface:theme(colors.surface)] [--dimension-highlight:theme(colors.primary-light)] mobile:h-11">
+    <div id="review-findings" aria-live="polite" className={`min-h-24 flex-1 overflow-y-auto [scrollbar-gutter:stable] mobile:min-h-0 mobile:flex-none mobile:overflow-visible mobile:pb-3 ${auditExpanded ? 'pb-[200px]' : 'pb-[44px]'}`}>
+      {high.length > 0 && (
+        <section aria-labelledby="high-risk-heading" className="px-3 pb-3 pt-1">
+          <h3 id="high-risk-heading" className="mb-2 flex items-baseline gap-2 text-body font-semibold text-risk-high">
+            高危 <span className="text-auxiliary font-medium tabular-nums">{high.length} 条</span>
+          </h3>
+          {renderCards(high)}
+        </section>
+      )}
+      {medium.length > 0 && (
+        <section aria-labelledby="medium-risk-heading" className="px-3 pb-3 pt-1">
+          <h3 id="medium-risk-heading" className="mb-2 flex items-baseline gap-2 text-body font-semibold text-risk-medium">
+            提示 <span className="text-auxiliary font-medium tabular-nums">{medium.length} 条</span>
+          </h3>
+          {renderCards(medium.slice(0, defaultMediumCount))}
+          {extraMedium.length > 0 && (
+            <>
               <button
                 type="button"
-                aria-expanded={expanded}
-                aria-controls={contentId}
-                onClick={() => setCollapsedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])}
-                className="flex h-full w-full cursor-pointer items-center gap-2 px-3 text-left text-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                aria-expanded={mediumExpanded}
+                aria-controls="extra-medium-risks"
+                onClick={() => setMediumExpanded((current) => !current)}
+                className="mt-2 flex min-h-11 w-full items-center justify-between gap-2 rounded-control border border-border px-3 text-left text-body font-medium text-primary-dark hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
               >
-                <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-[50%] ${indicatorStyles[indicator]}`} />
-                <span className="truncate text-[13px] font-medium">{name}</span>
-                <span className="sr-only">{stateLabel}</span>
-                {doneWithRisks && <span className="shrink-0 text-[11px] tabular-nums text-ink3">{group.length} 条</span>}
-                <span aria-hidden="true" className={`ml-auto size-1.5 shrink-0 border-b border-r border-current ${expanded ? '-translate-y-px rotate-45' : '-rotate-45'}`} />
+                {mediumExpanded ? '收起' : '展开'}其余 {extraMedium.length} 条
+                <Chevron expanded={mediumExpanded} />
               </button>
-            </header>
-            <div id={contentId} hidden={!expanded} className="relative z-0">
-              {error && <p className="hidden break-words px-3 pt-2 text-auxiliary text-risk-high mobile:block">{error}</p>}
-              {!!missingKeywords?.length && (
-                <p className="hidden break-words px-3 pt-2 text-auxiliary text-risk-medium mobile:block">可能漏检 · {missingKeywords.join('、')}</p>
-              )}
-              {expanded && status === 'running' && (
-                <div aria-hidden="true" className="mx-3 my-2 h-20 animate-pulse space-y-2 rounded-control border border-border bg-page p-3 motion-reduce:animate-none">
-                  <div className="h-2.5 w-1/3 rounded-full bg-border" />
-                  <div className="h-2 w-4/5 rounded-full bg-border" />
-                  <div className="h-2 w-3/5 rounded-full bg-border" />
-                </div>
-              )}
-              {expanded && doneWithoutRisks && (
-                <p className="px-3 py-2 text-auxiliary text-ink3">
-                  已检查，{checkedKeywordCount ? <span className="hidden mobile:inline">命中 {checkedKeywordCount} 个必查词，</span> : null}未发现明显风险
-                </p>
-              )}
-              {expanded && doneWithRisks && (
-                <ul className="space-y-2.5 px-3 py-2.5">
-                  {[...group].sort(compareQuotePosition).map((risk) => (
-                    <li
-                      key={risk.id}
-                      id={`risk-${risk.id}`}
-                      tabIndex={-1}
-                      data-audit-highlight={(highlightedRisk?.riskId === risk.id && highlightedRisk.source === 'audit') || undefined}
-                      data-uncertain-highlight={(highlightedRisk?.riskId === risk.id && highlightedRisk.source === 'uncertainty') || undefined}
-                      className={`risk-enter scroll-mt-12 rounded-control focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-ink3 ${highlightedRisk?.riskId === risk.id ? riskHighlight[highlightedRisk.source].ring : ''}`}
-                    >
-                      <RiskCard
-                        risk={risk}
-                        active={activeId === risk.id}
-                        onLocate={() => onLocate(risk)}
-                        onChallenge={(reason) => onChallenge(risk, reason)}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+              <div className={mediumExpanded ? 'mt-2' : undefined}>
+                {renderCards(extraMedium, 'extra-medium-risks', mediumExpanded)}
+              </div>
+            </>
+          )}
+        </section>
+      )}
+      {info.length > 0 && (
+        <section aria-labelledby="info-risk-heading" className="px-3 pb-3 pt-1">
+          <h3 id="info-risk-heading">
+            <button
+              type="button"
+              aria-expanded={infoExpanded}
+              aria-controls="info-risks"
+              onClick={() => setInfoExpanded((current) => !current)}
+              className="flex min-h-11 w-full items-center gap-2 rounded-control border border-border bg-quote px-3 text-left text-body font-semibold text-risk-info hover:bg-page focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <span className="mr-auto tabular-nums">另有 {info.length} 条说明</span>
+              <Chevron expanded={infoExpanded} />
+            </button>
+          </h3>
+          <div className={infoExpanded ? 'mt-2' : undefined}>
+            {renderCards(info, 'info-risks', infoExpanded)}
+          </div>
+        </section>
+      )}
+      {uncertainRisks.length > 0 && (
+        <details className="mx-3 mb-3 rounded-control border border-border bg-quote px-3 text-risk-info">
+          <summary className="min-h-11 cursor-pointer rounded-control py-3 text-auxiliary font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink3">
+            {uncertaintyHeading} · {uncertainRisks.length} 条
+          </summary>
+          <p className="text-auxiliary">建议人工核对</p>
+          <ul className="mt-1.5 divide-y divide-border pb-2">
+            {uncertainRisks.map((risk) => (
+              <li key={risk.id} className="flex min-h-8 items-center gap-2 py-0.5">
+                <span title={risk.title} className="min-w-0 flex-1 truncate text-auxiliary">{risk.title}</span>
+                <button
+                  type="button"
+                  aria-label={`查看「${risk.title}」`}
+                  onClick={() => showRisk(risk, 'uncertainty')}
+                  className="shrink-0 rounded-control border border-border px-2.5 py-0.5 text-auxiliary font-medium hover:bg-page hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink3"
+                >
+                  查看
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {afterFindings}
+      {dimensions.map(({ id, name, status, checkedKeywordCount, missingKeywords, error }) => {
+        const hasRisks = firstRiskByDimension.has(id);
+        if (hasRisks && !error && !missingKeywords?.length) return null;
+        const elementId = `risk-dimension-${id}`;
+        return (
+          <section key={id} id={elementId} tabIndex={-1} data-dimension-status={status}
+            className={`mx-3 scroll-mt-3 border-t border-border px-1 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${highlightClass(elementId)}`}>
+            <h3 className="text-body font-medium text-primary-dark">{name}</h3>
+            {error && <p className="break-words text-auxiliary text-risk-high">{error}</p>}
+            {!!missingKeywords?.length && (
+              <p className="break-words text-auxiliary text-risk-medium">可能漏检 · {missingKeywords.join('、')}</p>
+            )}
+            {status === 'pending' && <p className="text-auxiliary text-risk-info">待执行</p>}
+            {status === 'running' && (
+              <div className="flex items-center gap-2 text-auxiliary text-primary-dark">
+                <span aria-hidden="true" className="size-2.5 animate-spin rounded-[50%] border-2 border-primary border-t-transparent motion-reduce:animate-none" />
+                审查中
+              </div>
+            )}
+            {status === 'done' && !hasRisks && !error && (
+              <p className="text-auxiliary text-risk-info">
+                {usesClassification && id !== selfCheckDimension.id ? '本维度无归类结论' : (
+                  <>已检查，{checkedKeywordCount ? `命中 ${checkedKeywordCount} 个必查词，` : ''}未发现明显风险</>
+                )}
+              </p>
+            )}
           </section>
         );
       })}
-      {afterGroups}
-      {mobileLayout && uncertainty}
     </div>
   );
 });

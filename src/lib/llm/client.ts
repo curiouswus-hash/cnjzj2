@@ -23,7 +23,11 @@ export type ChatToolDefinition = OpenAI.Chat.ChatCompletionFunctionTool;
 type Messages = ChatMessage[];
 type CompletionMessage = OpenAI.Chat.ChatCompletionMessage;
 type ChatOptions = { json?: boolean };
-type NonStreamingChatOptions = ChatOptions & { retryInvalidOutput?: boolean };
+type NonStreamingChatOptions = ChatOptions & {
+  retryInvalidOutput?: boolean;
+  maxRetries?: number;
+  signal?: AbortSignal;
+};
 type Usage = OpenAI.Completions.CompletionUsage;
 type DeepSeekChatParams = OpenAI.Chat.ChatCompletionCreateParamsNonStreaming & {
   thinking: { type: 'disabled' };
@@ -117,7 +121,8 @@ async function requestChat<T>(
   const startedAt = performance.now();
 
   for (let retries = 0; ; retries += 1) {
-    const signal = AbortSignal.timeout(TIMEOUT_MS);
+    const timeout = AbortSignal.timeout(TIMEOUT_MS);
+    const signal = opts?.signal ? AbortSignal.any([timeout, opts.signal]) : timeout;
     let usage: Usage | null | undefined;
     try {
       const completion = await getClient().chat.completions.create(params, { signal });
@@ -129,7 +134,8 @@ async function requestChat<T>(
       return result;
     } catch (cause) {
       const error = mapError(cause, signal);
-      if (retries >= maxRetries || (error.kind === 'parse' && opts?.retryInvalidOutput === false)) {
+      if (opts?.signal?.aborted
+        || retries >= maxRetries || (error.kind === 'parse' && opts?.retryInvalidOutput === false)) {
         logCall(startedAt, retries, usage);
         throw error;
       }
@@ -139,7 +145,7 @@ async function requestChat<T>(
 }
 
 export function chat(messages: Messages, opts?: NonStreamingChatOptions): Promise<string> {
-  return requestChat(requestParams(messages, opts), (message) => validateContent(message.content, opts), opts);
+  return requestChat(requestParams(messages, opts), (message) => validateContent(message.content, opts), opts, opts?.maxRetries);
 }
 
 export function chatWithTools(

@@ -2,12 +2,20 @@ import type { StatuteSearchTrace } from '@/lib/types';
 
 export const NDJSON_CONTENT_TYPE = 'application/x-ndjson';
 
+export type ReviewAuditEvent = {
+  type: 'review-audit';
+  message: string;
+  dimensionId?: string;
+  warning?: true;
+};
+
 export type StreamEvent =
   | { type: 'plan'; data: unknown }
   | { type: 'risk'; data: unknown }
   | { type: 'challenge'; data: unknown }
   | ({ type: 'statute-search' } & StatuteSearchTrace)
-  | { type: 'reviewed'; checkedKeywords: string[]; dimensionId?: string }
+  | ReviewAuditEvent
+  | { type: 'reviewed'; checkedKeywords: string[]; dimensionId?: string; error?: string }
   | { type: 'done' }
   | { type: 'error'; message: string };
 
@@ -46,13 +54,25 @@ function parseEvent(value: unknown): StreamEvent | undefined {
         };
       }
       break;
+    case 'review-audit':
+      if ('message' in value && typeof value.message === 'string') {
+        return {
+          type: 'review-audit', message: value.message,
+          ...('dimensionId' in value && typeof value.dimensionId === 'string' ? { dimensionId: value.dimensionId } : {}),
+          ...('warning' in value && value.warning === true ? { warning: true } : {}),
+        };
+      }
+      break;
     case 'reviewed':
       if ('checkedKeywords' in value && Array.isArray(value.checkedKeywords)
         && value.checkedKeywords.every((keyword) => typeof keyword === 'string')) {
         const dimensionId = 'dimensionId' in value && typeof value.dimensionId === 'string' ? value.dimensionId : undefined;
         return dimensionId === undefined
           ? { type: 'reviewed', checkedKeywords: value.checkedKeywords }
-          : { type: 'reviewed', checkedKeywords: value.checkedKeywords, dimensionId };
+          : {
+            type: 'reviewed', checkedKeywords: value.checkedKeywords, dimensionId,
+            ...('error' in value && typeof value.error === 'string' && value.error ? { error: value.error } : {}),
+          };
       }
       break;
     case 'done':

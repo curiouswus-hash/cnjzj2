@@ -1,19 +1,26 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { prioritizeReviewDimensions } from '@/lib/agent/plan-rules';
-import { findMissingKeywords, findRequiredClauses, findUnreviewedKeywords, resolveRequiredKeyword } from '@/lib/agent/required-clauses';
+import type { z } from 'zod';
+import { otherReviewDimension, selfCheckDimension } from '@/lib/agent/plan-rules';
 import { challengeLimitMessage, formatChallengeAuditMessage, maxChallengeCount, normalizeChallengeText } from '@/lib/challenge';
 import { NDJSON_CONTENT_TYPE, parseNdjsonStream } from '@/lib/llm/ndjson';
-import { ChallengeResponseSchema, normalizeRiskDraft, RiskDraftSchema, type RiskDraft } from '@/lib/llm/schema';
+import { ChallengeResponseSchema, normalizeRiskDraft, RiskDraftSchema, RiskItemSchema } from '@/lib/llm/schema';
 import { getPhotoLocation } from '@/lib/ocr/locate';
 import { locateQuote } from '@/lib/pdf/locate';
+import { reviewPageStarts } from '@/lib/pdf/quote-match';
 import { emptyReview, useReviewStore } from '@/lib/store/review';
 import { clearReviewSnapshot, writeReviewSnapshot } from '@/lib/store/review-cache';
 import { storeReviewDocument } from '@/lib/store/review-document';
-import type { AuditEntry, ContractType, DocIndex, ReviewDimension, ReviewFile, ReviewPlan, RiskItem, Statute, StatuteSearchTrace } from '@/lib/types';
+import type { AuditEntry, DocIndex, ReviewDimension, ReviewFile, ReviewPlan, RiskItem, StatuteSearchTrace } from '@/lib/types';
 
 const emptyDimensions: ReviewDimension[] = [];
+const BatchRiskSchema = RiskDraftSchema.extend({
+  dimensionId: RiskItemSchema.shape.dimensionId,
+  exaggerated: RiskItemSchema.shape.exaggerated,
+  quoteRange: RiskItemSchema.shape.quoteRange.optional(),
+  statute: RiskItemSchema.shape.statute.optional(),
+});
 
 type AuditScope = Pick<AuditEntry, 'dimensionId' | 'riskId'>;
 
@@ -79,12 +86,13 @@ async function* decodeResponse(body: ReadableStream<Uint8Array>): AsyncIterable<
   }
 }
 
-function toRiskItem(data: RiskDraft & { statute?: Statute | null }, id: string, dimensionId: string, doc: DocIndex, file: ReviewFile): RiskItem {
-  const { level, title, quote, issue, advice, statute, requiredKeyword } = data;
-  const quoteRange = locateQuote(doc, quote, { exactOnly: true });
+function toRiskItem(data: z.infer<typeof BatchRiskSchema>, id: string, doc: DocIndex, file: ReviewFile): RiskItem {
+  const { dimensionId, level, exaggerated, title, quote, issue, advice, statute, requiredKeyword, quoteRange: range } = data;
+  const quoteRange = range && range.end <= doc.fullText.length && doc.fullText.slice(range.start, range.end) === quote
+    ? range : locateQuote(doc, quote, { exactOnly: true });
   const { confidence } = normalizeRiskDraft({ ...data, quoteRange, dimensionId });
   return {
-    id, dimensionId, level, title, quote, issue, advice, confidence, requiredKeyword,
+    id, dimensionId, level, exaggerated, title, quote, issue, advice, confidence, requiredKeyword,
     statute: statute ?? null,
     quoteRange,
     ...(file.image ? getPhotoLocation(file, doc.blocks, quoteRange) : undefined),
@@ -110,12 +118,6 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
     };
   }, []);
 
-  function updateDimension(id: string, update: Partial<ReviewDimension>) {
-    useReviewStore.setState(({ plan }) => plan ? {
-      plan: { ...plan, dimensions: plan.dimensions.map((dimension) => dimension.id === id ? { ...dimension, ...update } : dimension) },
-    } : {});
-  }
-
   function persistSettledReview() {
     const current = useReviewStore.getState();
     if (current.file !== file || current.phase !== 'complete' || !current.plan || !current.docIndex || challengeRequests.current.size > 0) return;
@@ -138,123 +140,85 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
     clearReviewSnapshot(file);
     useReviewStore.setState({ ...emptyReview, phase: 'planning' });
 
-    async function reviewDimension(dimension: ReviewDimension, contractType: ContractType, keywords: string[]) {
-      const { id, name, reason } = dimension;
-      const scope = { dimensionId: id };
-      const findings: RiskItem[] = [];
-      const checkedKeywords = new Set<string>();
-      let completed = false;
-      let error: string | undefined;
-      updateDimension(id, { status: 'running' });
-      recordAudit('system', `开始审查：${name}`, scope);
-
-      async function run(requiredKeyword?: string) {
-        const assignedKeywords = requiredKeyword ? [requiredKeyword] : keywords;
-        let reportedChecks: string[] = [];
-
-        try {
-          const response = await postJson('/api/review', { fullText, contractType, dimension: { id, name, reason }, requiredKeyword }, signal, NDJSON_CONTENT_TYPE);
-          if (!response.body) throw new Error('审查响应为空。');
-
-          for await (const event of parseNdjsonStream(decodeResponse(response.body))) {
-            if (cancelled()) return;
-            if (event.type === 'error') throw new Error(event.message);
-            if (!response.ok) continue;
-            if (event.type === 'statute-search') recordStatuteSearch(event, scope);
-            if (event.type === 'reviewed') reportedChecks = event.checkedKeywords;
-            if (event.type === 'done') {
-              completed = true;
-              for (const keyword of assignedKeywords) {
-                if (reportedChecks.includes(keyword)) checkedKeywords.add(keyword);
-              }
-              return;
-            }
-            if (event.type !== 'risk') continue;
-
-            const parsed = RiskDraftSchema.safeParse(event.data);
-            if (!parsed.success) throw new Error('收到的审查结论格式无效。');
-            const { statute } = event.data as { statute?: Statute | null };
-            const coveredKeyword = resolveRequiredKeyword(parsed.data, assignedKeywords);
-            const risk = toRiskItem({ ...parsed.data, statute, requiredKeyword: coveredKeyword }, `${id}-${findings.length + 1}`, id, doc, file);
-            if (requiredKeyword && (coveredKeyword !== requiredKeyword || !risk.quoteRange)) continue;
-
-            findings.push(risk);
-            useReviewStore.setState(({ risks }) => ({ risks: [...risks, risk] }));
-            const label = risk.level === 'high' ? '高危' : '提示';
-            recordAudit('risk', `新增${label}结论：${risk.title}`, { ...scope, riskId: risk.id });
-            onRisk(risk);
-          }
-
-          throw new Error('审查连接提前结束，请重试。');
-        } catch (cause) {
-          if (cancelled() || requiredKeyword) return;
-          error = cause instanceof Error ? cause.message : '审查这个维度失败。';
-        }
-      }
-
-      await run();
-      if (cancelled()) return;
-
-      const supplemental = findUnreviewedKeywords(keywords, findings, checkedKeywords);
-      if (supplemental.length > 0) {
-        const message = findings.length === 0 ? `${name}可能漏检，开始补审` : `${name}开始补审必查词`;
-        recordAudit('system', message, scope);
-      }
-      for (const keyword of supplemental) {
-        if (cancelled()) return;
-        await run(keyword);
-      }
-      if (cancelled()) return;
-
-      const unreviewed = findUnreviewedKeywords(keywords, findings, checkedKeywords);
-      const checked = completed && !error && unreviewed.length === 0 && findings.length === 0;
-      updateDimension(id, {
-        status: findings.length > 0 || checked ? 'done' : 'pending',
-        count: findings.length,
-        checkedKeywordCount: checked ? checkedKeywords.size : undefined,
-        missingKeywords: findMissingKeywords(unreviewed, findings.length, checked),
-        error,
-      });
-      const count = findings.length;
-      recordAudit('system', !completed && error
-        ? `${name}审查结束，发现 ${count} 条。${error}`
-        : `${name}完成，发现 ${count} 条`, scope);
-    }
-
     try {
-      const response = await postJson('/api/plan', { fullText }, signal);
-      const { data, error } = await response.json() as { data?: ReviewPlan; error?: string };
-      if (!response.ok || !data) throw new Error(error ?? '生成审查计划失败，请重试。');
+      const planResponse = await postJson('/api/plan', { fullText }, signal);
+      const { data: plan, error } = await planResponse.json() as { data?: ReviewPlan; error?: string };
+      if (!planResponse.ok || !plan) throw new Error(error ?? '生成审查计划失败，请重试。');
       if (cancelled()) return;
 
-      const plan = data;
       const { contractType } = plan;
-      const requiredClauses = findRequiredClauses(fullText, contractType);
-      const dimensions = plan.dimensions.map((dimension) => ({ ...dimension, count: 0 }));
-      const executionOrder = prioritizeReviewDimensions(dimensions, contractType);
+      const dimensions: ReviewDimension[] = [...plan.dimensions, otherReviewDimension, selfCheckDimension]
+        .map((dimension) => ({ ...dimension, status: 'running', count: 0 }));
       useReviewStore.setState({ plan: { contractType, dimensions }, phase: 'reviewing' });
-      recordAudit('system', `生成审查计划：${dimensions.length} 个维度`);
+      recordAudit('system', `已准备 ${plan.dimensions.length} 个审查维度，开始审查合同`);
+      const reviewResponse = await postJson('/api/review', {
+        fullText, contractType, dimensions: plan.dimensions, pageStarts: reviewPageStarts(doc.blocks),
+      }, signal, NDJSON_CONTENT_TYPE);
+      if (!reviewResponse.body) throw new Error('审查响应为空。');
 
-      let nextDimension = 0;
-      async function reviewPendingDimensions() {
-        while (nextDimension < executionOrder.length && !cancelled()) {
-          const dimension = executionOrder[nextDimension++]!;
-          const keywords = requiredClauses.filter(({ dimensionName }) => dimension.name === dimensionName).map(({ keyword }) => keyword);
-          await reviewDimension(dimension, contractType, keywords);
+      const counts = new Map(dimensions.map(({ id }) => [id, 0]));
+      const acknowledged = new Map<string, { checkedKeywordCount: number; error?: string }>();
+      let completed = false;
+      for await (const event of parseNdjsonStream(decodeResponse(reviewResponse.body))) {
+        if (cancelled()) return;
+        if (event.type === 'done') {
+          completed = true;
+          break;
         }
+        if (event.type === 'error') throw new Error(event.message);
+        if (!reviewResponse.ok) continue;
+
+        if (event.type === 'statute-search') recordStatuteSearch(event, {});
+        if (event.type === 'review-audit') recordAudit('system', event.message, { dimensionId: event.dimensionId });
+        if (event.type === 'reviewed' && event.dimensionId) {
+          acknowledged.set(event.dimensionId, { checkedKeywordCount: event.checkedKeywords.length, error: event.error });
+          if (event.error) recordAudit('system', event.error, { dimensionId: event.dimensionId });
+        }
+        if (event.type !== 'risk') continue;
+
+        const parsed = BatchRiskSchema.safeParse(event.data);
+        if (!parsed.success || !counts.has(parsed.data.dimensionId)) throw new Error('收到的审查结论格式无效。');
+        const { dimensionId } = parsed.data;
+        const count = (counts.get(dimensionId) ?? 0) + 1;
+        counts.set(dimensionId, count);
+        const risk = toRiskItem(parsed.data, `${dimensionId}-${count}`, doc, file);
+        useReviewStore.setState(({ plan, risks }) => ({
+          risks: [...risks, risk],
+          plan: plan && {
+            ...plan, dimensions: plan.dimensions.map((dimension) => dimension.id === dimensionId ? { ...dimension, count } : dimension),
+          },
+        }));
+        const label = { high: '高危', medium: '提示', info: '说明' }[risk.level];
+        recordAudit('risk', `新增${label}结论「${risk.title}」`, { dimensionId, riskId: risk.id });
+        onRisk(risk);
       }
-      await Promise.all([reviewPendingDimensions(), reviewPendingDimensions()]);
+
+      if (!reviewResponse.ok || !completed) throw new Error('审查连接提前结束，请重试。');
+      if (dimensions.some(({ id }) => !acknowledged.has(id))) {
+        throw new Error('部分结论分组未返回完成确认，请重试。');
+      }
       if (cancelled()) return;
       await storeReviewDocument(file, doc);
       if (cancelled()) return;
-      useReviewStore.setState({ phase: 'complete' });
+      useReviewStore.setState({
+        phase: 'complete',
+        plan: {
+          contractType,
+          dimensions: dimensions.map((dimension) => ({
+            ...dimension, ...acknowledged.get(dimension.id), count: counts.get(dimension.id) ?? 0, status: 'done',
+          })),
+        },
+      });
       persistSettledReview();
     } catch (error) {
       if (cancelled()) return;
-      useReviewStore.setState({
-        planError: error instanceof Error ? error.message : '生成审查计划失败，请重试。',
+      const message = error instanceof Error ? error.message : '合同审查失败，请重试。';
+      recordAudit('system', message);
+      useReviewStore.setState(({ plan }) => ({
+        planError: message,
         phase: 'idle',
-      });
+        plan: plan && { ...plan, dimensions: plan.dimensions.map((dimension) => ({ ...dimension, status: 'pending' })) },
+      }));
     } finally {
       controller.current = null;
     }

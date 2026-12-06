@@ -225,10 +225,9 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
     debug: debugEnabled && showBlocks,
   };
   const currentRisks = risks.filter((risk) => getReviewDecision(risk) !== 'retract');
-  const coverageIncomplete = phase === 'complete' && dimensions.some(({ missingKeywords }) => !!missingKeywords?.length);
-  const displayedDimensions = mobileLayout && phase === 'complete'
-    ? [...dimensions].sort((first, second) => Number(second.count > 0) - Number(first.count > 0))
-    : dimensions;
+  const failedDimensions = dimensions.filter(({ error }) => !!error).map(({ name }) => name);
+  const coverageIncomplete = phase === 'complete' && (failedDimensions.length > 0
+    || dimensions.some(({ missingKeywords }) => !!missingKeywords?.length));
   const paneHeight = restored
     ? '[--review-pane-height:max(22rem,calc(100dvh-10.75rem))]'
     : '[--review-pane-height:max(22rem,calc(100dvh-6.5rem))]';
@@ -365,30 +364,35 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
               }`}
             >
               {summary && <div className="hidden shrink-0 border-b border-border px-3 py-2.5 mobile:block">{summary}</div>}
-              {displayedDimensions.length > 0 && (
-                <PlanTree dimensions={displayedDimensions} onToggleFocus={(id) => riskListRef.current?.focusDimension(id, !mobileLayout)} />
+              {dimensions.length > 0 && (
+                <PlanTree
+                  dimensions={dimensions}
+                  compact={mobileLayout || (phase === 'complete' && risks.length > 0)}
+                  onToggleFocus={(id) => riskListRef.current?.focusDimension(id, !mobileLayout)}
+                />
               )}
               {coverageIncomplete && (
                 <p role="alert" className="border-b border-border bg-risk-medium-bg px-4 py-2 text-auxiliary text-risk-medium">
-                  审查未完成，仍有必查条款未覆盖。
+                  {failedDimensions.length > 0
+                    ? `${failedDimensions.join('、')}未完成审查。可重新审查。`
+                    : '审查未完成，仍有必查条款未覆盖。'}
                 </p>
               )}
               <div className={`flex items-baseline justify-between gap-3 px-4 pb-2 pt-3.5 mobile:pt-2 ${summary ? 'mobile:sr-only' : ''}`}>
                 <h2 className="text-heading-sm font-semibold text-primary-dark">审查结论</h2>
                 {risks.length > 0 && <span className="text-auxiliary tabular-nums text-ink3">{risks.length} 条</span>}
               </div>
-              {!mobileLayout && <ChallengeHint />}
               {textError || planError ? (
                 <p role="alert" className="break-words px-4 pb-4 text-risk-high">{textError || planError}</p>
               ) : dimensions.length > 0 ? (
                 <RiskList
                   ref={riskListRef}
-                  dimensions={displayedDimensions}
+                  dimensions={dimensions}
                   risks={risks}
                   activeId={activeRiskId}
                   auditExpanded={auditExpanded}
                   mobileLayout={mobileLayout}
-                  afterGroups={mobileLayout && risks.length > 0 ? <ChallengeHint /> : null}
+                  afterFindings={phase === 'complete' && risks.length > 0 ? <ChallengeHint /> : null}
                   onLocate={locateRisk}
                   onChallenge={(risk, reason) => submitChallenge(risk, reason, doc?.fullText ?? '')}
                 />

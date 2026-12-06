@@ -47,10 +47,10 @@ test('merges clear paraphrases of the same unilateral termination problem', () =
   assert.deepEqual(summarizeRisks([first, second]), [second]);
 });
 
-test('keeps the eight highest-priority risks in input order', () => {
+test('keeps every unique risk in input order', () => {
   const info = Array.from({ length: 8 }, (_, index) => risk(`info-${index}`, 'info', index * 10, index * 10 + 9));
   const medium = risk('medium', 'medium', 100, 110);
   const high = risk('high', 'high', 110, 120);
 
-  assert.deepEqual(summarizeRisks([...info, medium, high]), [...info.slice(0, 6), medium, high]);
+  assert.deepEqual(summarizeRisks([...info, medium, high]), [...info, medium, high]);
 });
