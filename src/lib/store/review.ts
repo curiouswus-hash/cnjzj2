@@ -1,8 +1,8 @@
 import { create } from 'zustand';
-import type { AuditEntry, DocIndex, NegotiationTone, PhotoReviewFile, ReviewFile, ReviewPlanWithProgress, RiskItem, SourceMode } from '@/lib/types';
+import type { AuditEntry, DocIndex, NegotiationResult, NegotiationTone, PhotoReviewFile, ReviewFile, ReviewPlanWithProgress, RiskItem, SourceMode } from '@/lib/types';
 
 type Phase = 'idle' | 'planning' | 'reviewing' | 'complete';
-export type NegotiationCache = Record<`${string}:${NegotiationTone}`, string>;
+export type NegotiationCache = Record<`${string}:${NegotiationTone}`, NegotiationResult>;
 
 type ReviewStore = {
   reviewId: string | null;

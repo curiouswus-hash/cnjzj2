@@ -64,6 +64,7 @@ export type ReviewPlanWithProgress = Omit<ReviewPlan, 'dimensions'> & { dimensio
 
 export type RiskLevel = 'high' | 'medium' | 'info';
 export type NegotiationTone = 'firm' | 'soft';
+export type NegotiationResult = { script: string; incomplete?: true };
 
 export type RiskStatus = 'proposed' | 'challenged' | 'upheld' | 'retracted';
 export type ChallengeDecision = 'uphold' | 'retract';

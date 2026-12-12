@@ -21,8 +21,9 @@ export default function RiskNegotiationDialog({ risk, onClose }: Props) {
   const [regenerating, setRegenerating] = useState(false);
   const [error, setError] = useState('');
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback>();
-  const script = useReviewStore((state) => readNegotiation(state.negotiationCache, risk, tone));
-  const loading = regenerating || (!script && !error);
+  const result = useReviewStore((state) => readNegotiation(state.negotiationCache, risk, tone));
+  const script = result?.script.trim() ? result.script : undefined;
+  const loading = regenerating || (!result && !error);
   const currentCopy = copyFeedback?.tone === tone && copyFeedback.script === script ? copyFeedback : undefined;
   const title = Array.from(risk.title.trim().replace(/\s+/gu, ' '));
 
@@ -117,7 +118,7 @@ export default function RiskNegotiationDialog({ risk, onClose }: Props) {
           </button>
         ))}
       </div>
-      <div className="mt-3 rounded-control bg-page px-3.5 py-3 sm:px-4">
+      <div className="mt-3 space-y-2 rounded-control bg-page px-3.5 py-3 sm:px-4">
         {loading ? (
           <div role="status">
             <p className="text-risk-info">正在组织措辞…</p>
@@ -129,12 +130,15 @@ export default function RiskNegotiationDialog({ risk, onClose }: Props) {
           </div>
         ) : (
           <>
+            {result?.incomplete && (
+              <p role="status" className="text-auxiliary text-risk-medium">表述可能不完整</p>
+            )}
             {script && (
               <div className="select-text space-y-2.5 whitespace-pre-wrap break-words text-body leading-[1.9] selection:bg-primary-light selection:text-primary-dark">
                 {script.split('\n\n').map((paragraph, index) => <p key={index}>{paragraph}</p>)}
               </div>
             )}
-            {error && <p role="alert" className={script ? 'mt-2 text-risk-high' : 'text-risk-high'}>{error}</p>}
+            {error && <p role="alert" className="text-risk-high">{error}</p>}
           </>
         )}
       </div>

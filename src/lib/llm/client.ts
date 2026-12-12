@@ -24,6 +24,7 @@ type Messages = ChatMessage[];
 type CompletionMessage = OpenAI.Chat.ChatCompletionMessage;
 type ChatOptions = { json?: boolean };
 type NonStreamingChatOptions = ChatOptions & {
+  validateJson?: boolean;
   retryInvalidOutput?: boolean;
   maxRetries?: number;
   signal?: AbortSignal;
@@ -145,7 +146,9 @@ async function requestChat<T>(
 }
 
 export function chat(messages: Messages, opts?: NonStreamingChatOptions): Promise<string> {
-  return requestChat(requestParams(messages, opts), (message) => validateContent(message.content, opts), opts, opts?.maxRetries);
+  // A caller can keep JSON response mode and handle malformed drafts itself.
+  const validation = opts?.validateJson === false ? undefined : opts;
+  return requestChat(requestParams(messages, opts), (message) => validateContent(message.content, validation), opts, opts?.maxRetries);
 }
 
 export function chatWithTools(
