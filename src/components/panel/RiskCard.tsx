@@ -9,9 +9,9 @@ import RiskChallengeDialog from './RiskChallengeDialog';
 import RiskNegotiationDialog from './RiskNegotiationDialog';
 
 const levelStyles = {
-  high: { label: '高危', badge: 'bg-risk-high-bg text-risk-high', border: 'border-l-risk-high' },
-  medium: { label: '提示', badge: 'bg-risk-medium-bg text-risk-medium', border: 'border-l-risk-medium' },
-  info: { label: '说明', badge: 'bg-risk-info-bg text-risk-info', border: 'border-l-risk-info' },
+  high: { label: '高危', badge: 'rounded-[3px] bg-risk-high text-[11px] text-white', border: 'border-l-risk-high' },
+  medium: { label: '提示', badge: 'rounded bg-risk-medium-bg text-risk-medium', border: 'border-l-risk-medium' },
+  info: { label: '说明', badge: 'rounded bg-risk-info-bg text-risk-info', border: 'border-l-risk-info' },
 };
 
 type Props = {
@@ -109,8 +109,8 @@ export default function RiskCard({ risk, dimensionName, mobileLayout, active, on
       >
         <div className={retracted ? 'opacity-[0.55]' : undefined}>
           <header className={`flex gap-2 ${collapsible ? 'items-center' : 'items-baseline'} ${retracted && !collapsible ? 'pr-20' : ''}`}>
-            {!compact && <span className={`shrink-0 rounded px-1.5 py-0.5 font-semibold ${style.badge}`}>{style.label}</span>}
             {compact && retracted && <span className="shrink-0 text-risk-info">已撤回</span>}
+            <span className={`shrink-0 px-1.5 py-0.5 font-semibold ${style.badge}`}>{style.label}</span>
             <h4 id={`risk-${risk.id}-title`} className={`min-w-0 break-words text-body font-semibold text-primary-dark ${retracted ? 'line-through' : ''} ${!compact && !expanded ? 'line-clamp-2' : ''}`}>
               {risk.title}
             </h4>

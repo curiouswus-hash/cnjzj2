@@ -6,7 +6,6 @@ const loader = registerSourceLoader();
 const { POST } = await import('../src/app/api/review/route.ts');
 const { reviewDimensionNames } = await import('../src/lib/agent/plan-rules.ts');
 const { parseNdjsonStream } = await import('../src/lib/llm/ndjson.ts');
-const { findStatuteById } = await import('../src/lib/rag/statutes.ts');
 
 const contractType = 'tripartite';
 const dimensions = reviewDimensionNames[contractType].map((name, index) => ({
@@ -46,7 +45,7 @@ const medium = {
   level: 'medium', advice, statuteId: null,
 };
 const fullText = ['毕业生就业三方协议', supported.quote, weak.quote, rejected.quote, medium.quote].join('\n');
-const statuteName = findStatuteById('labor-contract-19', contractType).code.replace(/^《中华人民共和国|》$/gu, '');
+const statuteName = '劳动合同法';
 const rejectedWithCitation = { ...rejected, title: `《${statuteName}》规定乙方承担违约金` };
 const rejection = { verdict: 'reject', reason: '引文约定甲方付款，结论却称乙方付款。' };
 

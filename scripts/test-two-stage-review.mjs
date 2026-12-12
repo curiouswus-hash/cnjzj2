@@ -445,6 +445,48 @@ for (const [header, contractType] of [['普通高等学校毕业生就业三方�
   });
 }
 
+test('omits labor-contract-law citations from every report while preserving the exact source quote', async () => {
+  const quote = '用人单位要求乙方履行保密义务，并引用《劳动合同法》第二十三条。';
+  const contractFact = '用人单位要求乙方履行保密义务。';
+  const otherCitationTitle = '《竞业管理条例》第三条涉及保密义务';
+  const title = `按《劳动合同法》核对。${otherCitationTitle}`;
+  const issue = `${contractFact}按劳动合同法审查保密范围。`;
+  const statuteId = 'labor-contract-23';
+  discovery = () => [{ quote, issue }];
+  const cases = [
+    ['tripartite', '普通高等学校毕业生就业三方协议', '竞业限制与保密'],
+    ['internship', '岗位实习协议', '保密与竞业'],
+    ['lease', '房屋租赁合同', '其他'],
+  ];
+  for (const [contractType, header, dimension] of cases) {
+    expansion = ({ findings: [{ id }] }) => [{
+      id, title, level: 'medium', statuteId, dimension,
+      edit: { ...negotiation(quote), negotiationItems: ['《劳动合同法》适用范围'] },
+    }];
+    const fullText = `${header}\n${quote}`;
+    const { data, risks } = await run(fullText);
+    assert.equal(data.contractType, contractType);
+    assert.equal(risks.length, 1, contractType);
+    const laborCandidates = phaseCalls('expand')[0].statuteCandidates.filter(({ id, code }) => id === statuteId || code.includes('劳动合同法'));
+    assert.deepEqual(laborCandidates, [], contractType);
+    const [risk] = risks;
+    assert.doesNotMatch(`${risk.title}\n${risk.issue}\n${risk.advice}`, /劳动合同法|审查保密范围/u, contractType);
+    if (contractType === 'tripartite') {
+      assert.match(expansionPrompt, /禁止使用书名号/u);
+      assert.doesNotMatch(risk.title, /竞业管理条例/u);
+    } else {
+      assert.equal(risk.title, otherCitationTitle);
+    }
+    assert.ok(risk.issue.includes(contractFact));
+    assert.match(risk.advice, /请将双方确认的参数写入对应条款/u);
+    assert.equal(risk.statute, null);
+    assert.equal(risk.statuteId, null);
+    assert.equal(risk.confidence, 'medium');
+    assert.equal(risk.quote, quote);
+    assert.deepEqual(risk.quoteRange, { start: fullText.indexOf(quote), end: fullText.length });
+  }
+});
+
 test('replays the ten former live findings against the PDF and rechecks each corrected conclusion', async () => {
   const { findings: baseline } = JSON.parse(await readFile(new URL('../fixtures/two-stage-shenzhen-baseline.json', import.meta.url), 'utf8'));
   const { extractDocIndex } = await import('../src/lib/pdf/extract.ts');

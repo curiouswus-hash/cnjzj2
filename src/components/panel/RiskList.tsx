@@ -49,7 +49,7 @@ function groupFindings(dimensions: ReviewDimension[], risks: RiskItem[]) {
   const groups: FindingGroup[] = [];
   for (const { id, name } of dimensions) {
     const items = byDimension.get(id);
-    if (id === otherReviewDimension.id || !items || items.length < 2) continue;
+    if (id === otherReviewDimension.id || !items) continue;
     groups.push({ id, name, items: items.sort(compareQuotePosition) });
     byDimension.delete(id);
   }

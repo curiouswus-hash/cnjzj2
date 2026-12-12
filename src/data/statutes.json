@@ -365,69 +365,6 @@
     "source": "https://www.court.gov.cn/zixun/xiangqing/233181.html"
   },
   {
-    "id": "labor-contract-17",
-    "code": "《中华人民共和国劳动合同法》",
-    "article": "第十七条",
-    "text": "条文要点。劳动合同的必备事项包括工作内容与地点、工作时间与休息休假、劳动报酬和社会保险等。双方还可约定试用期、培训、保密等事项。",
-    "scope": ["tripartite"],
-    "tags": ["岗位", "工作地点", "薪酬", "劳动报酬"],
-    "source": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_0abfdd261c03417b949df19d869add8d.html"
-  },
-  {
-    "id": "labor-contract-19",
-    "code": "《中华人民共和国劳动合同法》",
-    "article": "第十九条",
-    "text": "条文要点。劳动合同满三个月但不足一年，试用期最多一个月。合同满一年但不足三年，试用期最多两个月，期限恰好一年也适用两个月。三年以上固定期限和无固定期限劳动合同，试用期最多六个月。同一单位对同一劳动者只能约定一次。期限不足三个月或以完成任务为期限的，不能约定试用期。试用期属于劳动合同期限，只约定试用期的，该期限视为劳动合同期限。",
-    "scope": ["tripartite"],
-    "tags": ["试用期", "劳动合同期限", "试用期上限"],
-    "source": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_0abfdd261c03417b949df19d869add8d.html"
-  },
-  {
-    "id": "labor-contract-reg-15",
-    "code": "《中华人民共和国劳动合同法实施条例》",
-    "article": "第十五条",
-    "text": "条文要点。试用期工资应达到同岗最低档工资或劳动合同约定工资的80%标准之一，并同时达到用人单位所在地最低工资标准。",
-    "scope": ["tripartite"],
-    "tags": ["试用期工资", "最低工资", "试用期待遇"],
-    "source": "https://xzfg.moj.gov.cn/mobile/law/detail?LawID=284"
-  },
-  {
-    "id": "labor-contract-22",
-    "code": "《中华人民共和国劳动合同法》",
-    "article": "第二十二条",
-    "text": "条文要点。用人单位出资开展专项专业技术培训时，可以和劳动者约定服务期。违反该约定的违约金不能超过培训支出，也不能超过未履行期间应分摊的培训支出。服务期内仍可依正常工资调整机制提高劳动报酬。",
-    "scope": ["tripartite"],
-    "tags": ["服务期", "专项培训", "培训费用", "违约金"],
-    "source": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_0abfdd261c03417b949df19d869add8d.html"
-  },
-  {
-    "id": "labor-contract-23",
-    "code": "《中华人民共和国劳动合同法》",
-    "article": "第二十三条",
-    "text": "条文要点。用人单位和劳动者可在劳动合同中约定商业秘密及知识产权相关保密义务。对负保密义务者，可在劳动合同或保密协议中约定离职后的竞业限制，限制期间应按月给付经济补偿。劳动者违反约定时可依约承担违约金。",
-    "scope": ["tripartite", "internship"],
-    "tags": ["竞业限制", "保密", "按月补偿", "竞业违约金"],
-    "source": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_0abfdd261c03417b949df19d869add8d.html"
-  },
-  {
-    "id": "labor-contract-24",
-    "code": "《中华人民共和国劳动合同法》",
-    "article": "第二十四条",
-    "text": "条文要点。劳动竞业限制只适用于高级管理、高级技术及其他负有保密义务的人员。双方可依法约定限制范围、地域和期限。离职后从事同类业务的竞争限制最长为两年。",
-    "scope": ["tripartite", "internship"],
-    "tags": ["竞业", "竞业限制", "适用人员", "地域", "竞业期限"],
-    "source": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_0abfdd261c03417b949df19d869add8d.html"
-  },
-  {
-    "id": "labor-contract-25",
-    "code": "《中华人民共和国劳动合同法》",
-    "article": "第二十五条",
-    "text": "条文要点。劳动关系中，只有符合本法所列专项培训服务期或竞业限制情形，才可以约定由劳动者支付违约金。",
-    "scope": ["tripartite", "internship"],
-    "tags": ["违约金", "劳动者违约金", "服务期", "竞业限制"],
-    "source": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_0abfdd261c03417b949df19d869add8d.html"
-  },
-  {
     "id": "labor-dispute-i-36",
     "code": "《最高人民法院关于审理劳动争议案件适用法律问题的解释（一）》",
     "article": "第三十六条",

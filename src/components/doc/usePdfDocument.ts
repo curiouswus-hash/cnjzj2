@@ -25,12 +25,19 @@ export function cancelPdfRenders(tasks: Set<RenderTask>) {
   tasks.clear();
 }
 
-export function usePdfDocument(fileBuffer: ArrayBuffer, attempt: number, pageLimit: number | null) {
-  const [result, setResult] = useState<{ fileBuffer: ArrayBuffer; attempt: number; pageLimit: number; value: PdfLoadResult }>();
+export function usePdfDocument(fileBuffer: ArrayBuffer, attempt: number, pageLimit: number | null, extraStart: number, extraEnd: number) {
+  const [result, setResult] = useState<{
+    fileBuffer: ArrayBuffer;
+    attempt: number;
+    pageLimit: number;
+    extraStart: number;
+    extraEnd: number;
+    value: PdfLoadResult;
+  }>();
 
   useEffect(() => {
     if (pageLimit === null) return;
-    const limit = pageLimit;
+    const request = { fileBuffer, attempt, pageLimit, extraStart, extraEnd };
     let disposed = false;
     let loadingTask: PDFDocumentLoadingTask | undefined;
     let pdf: PDFDocumentProxy | undefined;
@@ -56,8 +63,12 @@ export function usePdfDocument(fileBuffer: ArrayBuffer, attempt: number, pageLim
         if (disposed) return;
 
         const pageCount = pdf.numPages;
+        const pageNumbers = Array.from({ length: Math.min(pageCount, request.pageLimit) }, (_, index) => index + 1);
+        for (let number = Math.max(extraStart, request.pageLimit + 1); number <= Math.min(extraEnd, pageCount); number += 1) {
+          pageNumbers.push(number);
+        }
         const pages: PDFPageProxy[] = [];
-        for (let number = 1; number <= Math.min(pageCount, limit); number += 1) {
+        for (const number of pageNumbers) {
           pages.push(await pdf.getPage(number));
           if (disposed) return;
         }
@@ -65,15 +76,13 @@ export function usePdfDocument(fileBuffer: ArrayBuffer, attempt: number, pageLim
         const baseWidth = pages[0]?.getViewport({ scale: 1 }).width;
         if (!baseWidth) throw new Error('PDF has no measurable first page');
         setResult({
-          fileBuffer,
-          attempt,
-          pageLimit: limit,
+          ...request,
           value: { status: 'ready', pages, pageCount, baseWidth, renderTasks, textReadSignal: textReadController.signal },
         });
       } catch (error) {
         if (disposed) return;
         releaseDocument();
-        setResult({ fileBuffer, attempt, pageLimit: limit, value: { status: 'error', message: getPdfErrorMessage(error) } });
+        setResult({ ...request, value: { status: 'error', message: getPdfErrorMessage(error) } });
       }
     }
 
@@ -82,7 +91,8 @@ export function usePdfDocument(fileBuffer: ArrayBuffer, attempt: number, pageLim
       disposed = true;
       releaseDocument();
     };
-  }, [fileBuffer, attempt, pageLimit]);
+  }, [fileBuffer, attempt, pageLimit, extraStart, extraEnd]);
 
-  return result?.fileBuffer === fileBuffer && result.attempt === attempt && result.pageLimit === pageLimit ? result.value : null;
+  return result?.fileBuffer === fileBuffer && result.attempt === attempt && result.pageLimit === pageLimit
+    && result.extraStart === extraStart && result.extraEnd === extraEnd ? result.value : null;
 }

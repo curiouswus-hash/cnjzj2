@@ -5,6 +5,7 @@ import { LLMError } from '@/lib/llm/client';
 import { NDJSON_CONTENT_TYPE, streamNdjson } from '@/lib/llm/ndjson';
 import { ChallengeHistorySchema, ChallengeReasonSchema, ContractTypeSchema, RiskItemSchema } from '@/lib/llm/schema';
 import { findStatuteById } from '@/lib/rag/statutes';
+import { allowsReportStatute, sanitizeReportText } from '@/lib/review-output';
 import type { StatuteSearchTrace } from '@/lib/types';
 
 const ChallengeRequestSchema = z.object({
@@ -45,13 +46,22 @@ export async function POST(request: Request): Promise<Response> {
 
   async function runChallenge(onSearch?: (trace: StatuteSearchTrace) => void) {
     const result = await challengeRisk({ risk, userReason, history, fullText, contractType }, onSearch);
-    const newStatute = result.newStatuteId ? findStatuteById(result.newStatuteId, contractType) : null;
-    return { ...result, newStatute };
+    const candidate = result.newStatuteId ? findStatuteById(result.newStatuteId, contractType) : null;
+    const newStatute = candidate && allowsReportStatute(candidate, contractType) ? candidate : null;
+    return {
+      ...result,
+      reason: sanitizeReportText(result.reason, contractType, 16),
+      newStatuteId: newStatute ? result.newStatuteId : null,
+      newStatute,
+    };
   }
 
   if (request.headers.get('accept')?.includes(NDJSON_CONTENT_TYPE)) {
     return streamNdjson(async (write) => {
-      const data = await runChallenge((trace) => { write({ type: 'statute-search', ...trace }); });
+      const data = await runChallenge((trace) => {
+        const query = sanitizeReportText(trace.query, contractType, 1, '已过滤的检索词');
+        write({ type: 'statute-search', ...trace, query });
+      });
       write({ type: 'challenge', data });
     }, { getErrorMessage });
   }

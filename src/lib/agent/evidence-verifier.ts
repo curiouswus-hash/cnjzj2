@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import statutes from '@/data/statutes.json';
 import { chat, LLMError } from '@/lib/llm/client';
+import { hasLaborContractLawReference } from '@/lib/review-output';
 import type { RiskItem } from '@/lib/types';
 
 type EvidenceFinding = Pick<RiskItem, 'title' | 'issue' | 'quote'> & {
@@ -18,6 +19,7 @@ export function isAllowedVerificationText(text: string): boolean {
   const compact = text.normalize('NFKC').replace(/\s+/gu, '');
   return !bookTitleMarks.test(compact) && !articleNumber.test(compact)
     && !legalLanguage.test(compact) && !citedLegalName.test(compact)
+    && !hasLaborContractLawReference(compact)
     && !statuteNames.some((name) => compact.includes(name));
 }
 

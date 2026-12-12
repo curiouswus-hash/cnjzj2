@@ -11,8 +11,9 @@ export type PdfViewerHandle = {
   scrollToBlock: (blockId: string, revealViewer?: boolean) => void;
 };
 
+type PageView = { pageNumber: number; viewport: PageViewport };
 type RenderProgress = {
-  viewports: PageViewport[];
+  viewports: PageView[];
   count: number;
   error?: string;
 };
@@ -63,24 +64,29 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   const [containerWidth, setContainerWidth] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [progress, setProgress] = useState<RenderProgress>();
-  const mobilePreview = viewportWidth !== null && viewportWidth < 900;
-  const fitEachPage = viewportWidth !== null && viewportWidth <= 900;
+  const mobilePreview = viewportWidth !== null && viewportWidth <= 900;
   const pageLimit = viewportWidth === null ? null : mobilePreview ? MOBILE_PREVIEW_PAGES : DESKTOP_PREVIEW_PAGES;
-  const result = usePdfDocument(fileBuffer, attempt, pageLimit);
+  const selectedBlocks = useMemo(() => activeRange
+    ? blocks.filter(({ charStart, charEnd }) => charStart < activeRange.end && charEnd > activeRange.start)
+    : [], [activeRange, blocks]);
+  const selectedBlock = selectedBlocks[0];
+  const selectedEndPage = selectedBlocks.at(-1)?.page ?? 0;
+  const extraStart = pageLimit !== null && selectedEndPage > pageLimit
+    ? Math.max(pageLimit + 1, selectedBlock?.page ?? 0)
+    : 0;
+  const result = usePdfDocument(fileBuffer, attempt, pageLimit, extraStart, extraStart ? selectedEndPage : 0);
   const pdf = result?.status === 'ready' ? result : null;
   const viewports = useMemo(() => {
     if (!pdf || containerWidth <= 0) return [];
     return pdf.pages.map((page) => {
-      const width = fitEachPage ? page.getViewport({ scale: 1 }).width : pdf.baseWidth;
-      return page.getViewport({ scale: Math.min(2, containerWidth / width) });
+      const width = mobilePreview ? page.getViewport({ scale: 1 }).width : pdf.baseWidth;
+      return { pageNumber: page.pageNumber, viewport: page.getViewport({ scale: Math.min(2, containerWidth / width) }) };
     });
-  }, [pdf, containerWidth, fitEachPage]);
+  }, [pdf, containerWidth, mobilePreview]);
   const currentProgress = progress?.viewports === viewports ? progress : undefined;
   const error = result?.status === 'error' ? result.message : currentProgress?.error;
   const renderedCount = currentProgress?.count ?? 0;
-  const previewLimited = pdf && pdf.pageCount > viewports.length;
-  const selectedBlock = activeRange && blocks.find(({ charStart, charEnd }) => charStart < activeRange.end && charEnd > activeRange.start);
-  const selectedPage = selectedBlock?.page;
+  const previewLimited = pdf && pageLimit !== null && pdf.pageCount > pageLimit;
 
   useImperativeHandle(ref, () => ({
     scrollToPage(page) {
@@ -93,9 +99,10 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   }), [visible]);
 
   useLayoutEffect(() => {
-    if (!visible || !activeRange || locatedRange.current === activeRange || !selectedBlock || selectedBlock.page > viewports.length) return;
-    if (scrollToTextBlock(containerRef.current, selectedBlock.id, !fitEachPage)) locatedRange.current = activeRange;
-  }, [activeRange, fitEachPage, selectedBlock, viewports, visible]);
+    if (!visible || !activeRange || locatedRange.current === activeRange || !selectedBlock
+      || !viewports.some(({ pageNumber }) => pageNumber === selectedBlock.page)) return;
+    if (scrollToTextBlock(containerRef.current, selectedBlock.id, !mobilePreview)) locatedRange.current = activeRange;
+  }, [activeRange, mobilePreview, selectedBlock, viewports, visible]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -123,7 +130,7 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
           if (cancelled) return;
 
           const canvas = canvases?.[index];
-          const viewport = viewports[index];
+          const viewport = viewports[index]?.viewport;
           const canvasContext = canvas?.getContext('2d');
           if (!canvas || !viewport || !canvasContext) throw new Error('PDF canvas is unavailable');
 
@@ -180,7 +187,7 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   }, [fileBuffer, pdf, viewports]);
 
   return (
-    <section ref={containerRef} aria-label="PDF 预览" tabIndex={fitEachPage && visible ? 0 : undefined} className={`w-full min-w-0 overflow-auto px-2 pb-3 pt-2 mobile:overflow-x-hidden mobile:overscroll-contain ${className ?? ''}`}>
+    <section ref={containerRef} aria-label="PDF 预览" tabIndex={mobilePreview && visible ? 0 : undefined} className={`w-full min-w-0 overflow-auto px-2 pb-3 pt-2 mobile:overflow-x-hidden mobile:overscroll-contain ${className ?? ''}`}>
       {error ? (
         <div className="rounded-surface border border-border bg-surface px-5 py-8 text-center">
           <p role="alert" className="font-semibold text-risk-high">{error}</p>
@@ -203,26 +210,26 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         <>
           {mobilePreview && previewLimited && (
             <p role="status" className="sticky top-0 z-20 mb-2 rounded-control border border-border bg-surface px-2 py-1 text-center text-auxiliary text-risk-info">
-              移动端仅预览前 6 页，完整审查不受影响
-              {selectedPage && selectedPage > viewports.length && <span className="block">所选原文位于第 {selectedPage} 页。</span>}
+              默认预览前 {pageLimit} 页，完整审查不受影响
+              {extraStart > 0 && <span className="block">已打开所选原文所在页。</span>}
             </p>
           )}
           <div aria-busy={renderedCount < viewports.length} className="mx-auto flex w-max flex-col items-center gap-[18px]">
-            {viewports.map((viewport, index) => (
+            {viewports.map(({ pageNumber, viewport }, index) => (
               <div
-                key={index + 1}
-                data-page-number={index + 1}
+                key={pageNumber}
+                data-page-number={pageNumber}
                 className="page relative isolate shrink-0 bg-white shadow-sm"
                 style={{ width: viewport.width, height: viewport.height }}
               >
                 <canvas
                   role="img"
-                  aria-label={`第 ${index + 1} 页`}
+                  aria-label={`第 ${pageNumber} 页`}
                   className="absolute left-0 top-0 z-0 h-full w-full"
                 />
                 <HighlightLayer
                   blocks={blocks}
-                  page={index + 1}
+                  page={pageNumber}
                   activeRange={activeRange}
                   previewRanges={previewRanges}
                   scaleRatio={viewport.scale / extractScale}
@@ -233,7 +240,7 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
             ))}
           </div>
           {!mobilePreview && previewLimited && (
-            <p className="mt-4 text-center text-auxiliary text-risk-info">仅预览前 {viewports.length} 页，共 {pdf.pageCount} 页。</p>
+            <p className="mt-4 text-center text-auxiliary text-risk-info">默认预览前 {pageLimit} 页，共 {pdf.pageCount} 页。</p>
           )}
         </>
       )}

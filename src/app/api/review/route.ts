@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { orderReviewDimensions, otherReviewDimension, reviewDimensionCount, selfCheckDimension } from '@/lib/agent/plan-rules';
 import { reviewContract, reviewContractByDimension, streamReviewDimension } from '@/lib/agent/reviewer';
 import { LLMError } from '@/lib/llm/client';
-import { streamNdjson } from '@/lib/llm/ndjson';
+import { streamNdjson, type StreamEvent } from '@/lib/llm/ndjson';
 import { ContractTypeSchema } from '@/lib/llm/schema';
+import { sanitizeReportText, sanitizeReviewFinding } from '@/lib/review-output';
 
 const ReviewBaseSchema = z.object({
   fullText: z.string().refine((text) => text.trim().length > 0),
@@ -37,16 +38,27 @@ export async function POST(request: Request): Promise<Response> {
       write({ type: 'error', message: '请提供合同原文、有效的合同类型，以及单个维度或带 ID 的完整七维计划。' });
       return;
     }
-    if ('dimensions' in input.data) {
+    const { data } = input;
+    const { contractType } = data;
+    const writeProgress = (event: StreamEvent) => {
+      if (event.type === 'review-audit') return write({ ...event, message: sanitizeReportText(event.message, contractType) });
+      if (event.type === 'statute-search') return write({ ...event, query: sanitizeReportText(event.query, contractType, 1, '已过滤的检索词') });
+      return write(event);
+    };
+    if ('dimensions' in data) {
       const runReview = process.env.CONTRACT_REVIEW_MODE === 'two-stage' ? reviewContract : reviewContractByDimension;
-      const result = await runReview(input.data, write, request.signal);
-      for (const risk of result.risks) if (!write({ type: 'risk', data: risk })) return;
+      const result = await runReview(data, writeProgress, request.signal);
+      for (const risk of result.risks) {
+        if (!write({ type: 'risk', data: sanitizeReviewFinding(risk, contractType) })) return;
+      }
       for (const dimension of result.checkedDimensions) if (!write({ type: 'reviewed', ...dimension })) return;
       return;
     }
 
-    for await (const event of streamReviewDimension(input.data, request.signal)) {
-      if (!write(event)) return;
+    for await (const event of streamReviewDimension(data, request.signal)) {
+      if (event.type === 'risk') {
+        if (!write({ ...event, data: sanitizeReviewFinding(event.data, contractType) })) return;
+      } else if (!writeProgress(event)) return;
     }
   }, { status: input.success ? 200 : 400, getErrorMessage });
 }

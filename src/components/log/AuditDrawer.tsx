@@ -29,7 +29,6 @@ function AuditRow({ entry, dimensionChanged, expanded, onLocateRisk }: Pick<Prop
 }) {
   const { at, type, message, riskId, dimensionId } = entry;
   const date = new Date(at);
-  const target = (type === 'challenge' || type === 'retract') ? riskId : undefined;
   const icon = interventionIcons[type];
   const messageId = useId();
   const messageRef = useRef<HTMLSpanElement>(null);
@@ -75,12 +74,12 @@ function AuditRow({ entry, dimensionChanged, expanded, onLocateRisk }: Pick<Prop
           </span>
         ) : <span className={`size-2 rounded-[50%] ${type === 'risk' ? 'bg-primary' : 'bg-ink3'}`} />}
       </span>
-      {target ? (
+      {riskId ? (
         <button
           type="button"
           tabIndex={expanded ? 0 : -1}
-          aria-controls={`risk-${target}`}
-          onClick={() => onLocateRisk(target)}
+          aria-controls={`risk-${riskId}`}
+          onClick={() => onLocateRisk(riskId)}
           className={`${rowLayout} w-full rounded-control font-medium text-primary hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary`}
         >
           {text}

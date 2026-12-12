@@ -453,7 +453,9 @@ async function* reviewDimension(
   return { findings, checkedKeywords: [...checkedKeywords], unreviewedKeywords, completed, failure };
 }
 
-export async function* streamReviewDimension(params: ReviewInput, signal?: AbortSignal): AsyncIterable<StreamEvent> {
+export async function* streamReviewDimension(
+  params: ReviewInput, signal?: AbortSignal,
+): AsyncIterable<FindingEvent | ReviewedEvent | ReviewProgressEvent> {
   if (params.dimension.id === selfCheckDimension.id) {
     yield* streamContractSelfCheck(params.fullText, signal);
     return;

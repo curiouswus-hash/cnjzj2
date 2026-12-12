@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { generateNegotiation } from '@/lib/agent/negotiator';
 import { LLMError } from '@/lib/llm/client';
 import { ContractTypeSchema, NegotiationToneSchema, RiskItemSchema } from '@/lib/llm/schema';
+import { sanitizeReportText } from '@/lib/review-output';
 
 const requestSchema = z.object({
   riskId: z.string().trim().min(1),
@@ -26,7 +27,8 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     const data = await generateNegotiation(params);
-    return Response.json({ ok: true, data });
+    const script = sanitizeReportText(data.script, params.contractType);
+    return Response.json({ ok: true, data: { ...data, script } });
   } catch (error) {
     if (error instanceof LLMError) {
       return Response.json({ ok: false, error: error.message }, { status: error.kind === 'timeout' ? 504 : 502 });
