@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { z } from 'zod';
 import { otherReviewDimension, selfCheckDimension } from '@/lib/agent/plan-rules';
 import { challengeLimitMessage, formatChallengeAuditMessage, maxChallengeCount, normalizeChallengeText } from '@/lib/challenge';
@@ -10,9 +10,8 @@ import { getPhotoLocation } from '@/lib/ocr/locate';
 import { locateQuote } from '@/lib/pdf/locate';
 import { reviewPageStarts } from '@/lib/pdf/quote-match';
 import { emptyReview, useReviewStore } from '@/lib/store/review';
-import { clearReviewSnapshot, writeReviewSnapshot } from '@/lib/store/review-cache';
-import { storeReviewDocument } from '@/lib/store/review-document';
-import type { AuditEntry, DocIndex, ReviewDimension, ReviewFile, ReviewPlan, RiskItem, StatuteSearchTrace } from '@/lib/types';
+import { writeReviewSnapshot } from '@/lib/store/review-cache';
+import type { AuditEntry, DocIndex, ReviewDimension, ReviewFile, ReviewPlan, ReviewPlanWithProgress, RiskItem, StatuteSearchTrace } from '@/lib/types';
 
 const emptyDimensions: ReviewDimension[] = [];
 const BatchRiskSchema = RiskDraftSchema.extend({
@@ -102,13 +101,14 @@ function toRiskItem(data: z.infer<typeof BatchRiskSchema>, id: string, doc: DocI
   };
 }
 
-export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (risk: RiskItem) => void) {
+export function useContractReview(id: string, file: ReviewFile, pdfScale: number, onRisk: (risk: RiskItem) => void) {
   const controller = useRef<AbortController | null>(null);
   const challengeRequests = useRef(new Map<string, AbortController>());
   const phase = useReviewStore((state) => state.phase);
   const dimensions = useReviewStore((state) => state.plan?.dimensions ?? emptyDimensions);
   const risks = useReviewStore((state) => state.risks);
   const planError = useReviewStore((state) => state.planError);
+  const [historyError, setHistoryError] = useState('');
 
   useEffect(() => {
     const requests = challengeRequests.current;
@@ -118,26 +118,24 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
     };
   }, []);
 
-  function persistSettledReview() {
+  function persistChallenge() {
     const current = useReviewStore.getState();
-    if (current.file !== file || current.phase !== 'complete' || !current.plan || !current.docIndex || challengeRequests.current.size > 0) return;
-
-    writeReviewSnapshot(file, pdfScale, {
-      plan: current.plan,
-      risks: current.risks,
-      auditLog: current.auditLog,
-      blocks: current.docIndex.blocks,
+    const { phase, plan, docIndex, risks, auditLog } = current;
+    if (current.file !== file || phase !== 'complete' || !plan || !docIndex || challengeRequests.current.size > 0) return;
+    void writeReviewSnapshot(id, file, docIndex, pdfScale, { plan, risks, auditLog }, 'challenge').catch(() => {
+      if (useReviewStore.getState().file === file) setHistoryError('无法将复核结果更新到最近审查。');
     });
   }
 
   async function start(doc: DocIndex) {
-    if (useReviewStore.getState().file !== file || controller.current || challengeRequests.current.size > 0 || !doc.fullText.trim()) return;
+    const current = useReviewStore.getState();
+    if (current.reviewId !== id || current.file !== file || controller.current || challengeRequests.current.size > 0 || !doc.fullText.trim()) return;
     const run = new AbortController();
     controller.current = run;
     const { signal } = run;
     const { fullText } = doc;
     const cancelled = () => signal.aborted || useReviewStore.getState().file !== file;
-    clearReviewSnapshot(file);
+    setHistoryError('');
     useReviewStore.setState({ ...emptyReview, phase: 'planning' });
 
     try {
@@ -198,18 +196,21 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
         throw new Error('部分结论分组未返回完成确认，请重试。');
       }
       if (cancelled()) return;
-      await storeReviewDocument(file, doc);
+      const completedPlan: ReviewPlanWithProgress = {
+        contractType,
+        dimensions: dimensions.map((dimension) => ({
+          ...dimension, ...acknowledged.get(dimension.id), count: counts.get(dimension.id) ?? 0, status: 'done',
+        })),
+      };
+      const { risks, auditLog } = useReviewStore.getState();
+      try {
+        await writeReviewSnapshot(id, file, doc, pdfScale, { plan: completedPlan, risks, auditLog });
+      } catch {
+        if (!cancelled()) setHistoryError('无法将本次审查保存到最近审查。');
+      }
       if (cancelled()) return;
-      useReviewStore.setState({
-        phase: 'complete',
-        plan: {
-          contractType,
-          dimensions: dimensions.map((dimension) => ({
-            ...dimension, ...acknowledged.get(dimension.id), count: counts.get(dimension.id) ?? 0, status: 'done',
-          })),
-        },
-      });
-      persistSettledReview();
+      useReviewStore.setState({ phase: 'complete', plan: completedPlan });
+      if (useReviewStore.getState().risks !== risks) persistChallenge();
     } catch (error) {
       if (cancelled()) return;
       const message = error instanceof Error ? error.message : '合同审查失败，请重试。';
@@ -230,9 +231,9 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
     if (current.file !== file) return;
     const contractType = current.plan?.contractType;
     const { challengeHistory: history = [], ...requestRisk } = risk;
-    const { id, status, challengeCount = history.length } = requestRisk;
-    const scope = { dimensionId: risk.dimensionId, riskId: id };
-    if (status === 'challenged' || requests.has(id)) return;
+    const { id: riskId, status, challengeCount = history.length } = requestRisk;
+    const scope = { dimensionId: risk.dimensionId, riskId };
+    if (status === 'challenged' || requests.has(riskId)) return;
     if (challengeCount >= maxChallengeCount) throw new Error(challengeLimitMessage);
     const submittedReason = userReason.trim();
     if (!normalizeChallengeText(submittedReason)) throw new Error('请填写复核理由。');
@@ -240,15 +241,15 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
 
     const order = challengeCount + 1;
     const request = new AbortController();
-    requests.set(id, request);
+    requests.set(riskId, request);
     const { signal } = request;
     const cancelled = () => signal.aborted || useReviewStore.getState().file !== file;
-    updateRisk(id, { status: 'challenged' });
+    updateRisk(riskId, { status: 'challenged' });
     recordAudit('challenge', `用户对『${risk.title}』提出第 ${order} 次异议`, scope);
 
     try {
       const response = await postJson('/api/challenge', {
-        riskId: id, risk: requestRisk, userReason: submittedReason, history, fullText, contractType,
+        riskId, risk: requestRisk, userReason: submittedReason, history, fullText, contractType,
       }, signal, NDJSON_CONTENT_TYPE)
         .catch(() => null);
       if (cancelled()) return;
@@ -261,7 +262,7 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
 
       const { decision, reason: reply, newStatute } = result.data;
       const upheld = decision === 'uphold';
-      updateRisk(id, {
+      updateRisk(riskId, {
         status: upheld ? 'upheld' : 'retracted',
         review: { reason: reply, newStatute },
         challengeCount: order,
@@ -271,11 +272,11 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
       recordAudit(decision, formatChallengeAuditMessage(order, decision, reply), scope);
     } catch (error) {
       if (cancelled()) return;
-      updateRisk(id, { status });
+      updateRisk(riskId, { status });
       throw error;
     } finally {
-      requests.delete(id);
-      if (!cancelled()) persistSettledReview();
+      requests.delete(riskId);
+      if (!cancelled()) persistChallenge();
     }
   }
 
@@ -285,5 +286,5 @@ export function useContractReview(file: ReviewFile, pdfScale: number, onRisk: (r
     }));
   }
 
-  return { phase, dimensions, risks, planError, start, submitChallenge };
+  return { phase, dimensions, risks, planError, historyError, start, submitChallenge };
 }

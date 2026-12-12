@@ -3,27 +3,57 @@ import type { DocIndex, ReviewFile, TextBlock } from '@/lib/types';
 const activeFileKey = 'active-review-file';
 const databaseName = 'pre-sign-review-cache';
 const documentsStore = 'documents';
+const photoDraftKey = 'photo-draft';
 
 type StoredDocument = ReviewFile & { pageCount: number; textLength: number; imageBlocks?: TextBlock[] };
+type PhotoDraft = { id: string; document: StoredDocument };
 
-export function reviewCacheKey({ fileName, fileBuffer, image }: ReviewFile) {
-  if (image) return `review:image:${image.id}`;
-  return `review:${fileName}:${fileBuffer.byteLength}`;
+const pdfKey = (id: string) => `pdf:${id}`;
+
+export function createReviewId() {
+  const suffix = String(Math.floor(Math.random() * 10_000)).padStart(4, '0');
+  return `${Date.now()}-${suffix}`;
 }
 
-export function rememberReviewFile(file: ReviewFile) {
+export function isReviewId(id: string) {
+  return /^\d+-\d{4}$/.test(id);
+}
+
+export function rememberReviewFile(id: string) {
   try {
-    window.sessionStorage.setItem(activeFileKey, reviewCacheKey(file));
+    window.sessionStorage.setItem(activeFileKey, id);
   } catch {
     // The current upload can still be reviewed if session storage is unavailable.
   }
 }
 
+export function getActiveReviewId() {
+  try {
+    const id = window.sessionStorage.getItem(activeFileKey);
+    if (id === null || isReviewId(id)) return id;
+    window.sessionStorage.removeItem(activeFileKey);
+  } catch {
+    // The active document can still be selected by its URL.
+  }
+  return null;
+}
+
 function openDocumentsDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = window.indexedDB.open(databaseName, 1);
+    const request = window.indexedDB.open(databaseName, 2);
     let blocked = false;
-    request.onupgradeneeded = () => request.result.createObjectStore(documentsStore);
+    request.onupgradeneeded = ({ oldVersion }) => {
+      if (oldVersion === 0) {
+        request.result.createObjectStore(documentsStore);
+        return;
+      }
+      const store = request.transaction!.objectStore(documentsStore);
+      const cursor = store.openCursor(IDBKeyRange.bound('review:', 'review;', false, true));
+      cursor.onsuccess = () => {
+        cursor.result?.delete();
+        cursor.result?.continue();
+      };
+    };
     request.onsuccess = () => {
       if (blocked) request.result.close();
       else resolve(request.result);
@@ -50,30 +80,64 @@ async function accessDocuments<T>(mode: IDBTransactionMode, access: (store: IDBO
   }
 }
 
-export async function storeReviewDocument(file: ReviewFile, doc: DocIndex) {
+function toStoredDocument(file: ReviewFile, doc: DocIndex): StoredDocument {
+  return {
+    ...file,
+    pageCount: doc.pageCount,
+    textLength: doc.fullText.length,
+  };
+}
+
+export async function storeReviewPhotoDraft(id: string, file: ReviewFile, doc: DocIndex) {
   try {
-    const document: StoredDocument = {
-      ...file,
-      pageCount: doc.pageCount,
-      textLength: doc.fullText.length,
-      ...(file.image && { imageBlocks: doc.blocks }),
-    };
-    await accessDocuments('readwrite', (store) => store.put(document, reviewCacheKey(file)));
+    const draft: PhotoDraft = { id, document: { ...toStoredDocument(file, doc), imageBlocks: doc.blocks } };
+    await accessDocuments('readwrite', (store) => store.put(draft, photoDraftKey));
   } catch {
-    // The result can still be recovered after re-uploading the PDF.
+    // The current photo can still be reviewed in memory.
   }
 }
 
-export async function readReviewDocument(file?: ReviewFile): Promise<StoredDocument | null> {
+export async function storeReviewDocument(id: string, file: ReviewFile, doc: DocIndex) {
+  const document = toStoredDocument(file, doc);
+  await accessDocuments('readwrite', (store) => store.put(document, pdfKey(id)));
+}
+
+export async function readReviewDocument(id: string, { draft = false } = {}): Promise<StoredDocument | null> {
   try {
-    const key = file ? reviewCacheKey(file) : window.sessionStorage.getItem(activeFileKey);
-    if (!key) return null;
-    const document = await accessDocuments<StoredDocument | undefined>('readonly', (store) => store.get(key));
-    if (document?.fileBuffer instanceof ArrayBuffer && reviewCacheKey(document) === key) return document;
+    if (draft) {
+      const pending = await accessDocuments<PhotoDraft | undefined>('readonly', (store) => store.get(photoDraftKey));
+      if (pending?.id === id && pending.document?.fileBuffer instanceof ArrayBuffer) return pending.document;
+    } else {
+      const document = await accessDocuments<StoredDocument | undefined>('readonly', (store) => store.get(pdfKey(id)));
+      if (document?.fileBuffer instanceof ArrayBuffer) return document;
+    }
   } catch {
-    // A missing or inaccessible PDF falls back to the upload flow.
+    // A missing or inaccessible document falls back to the upload flow.
   }
   return null;
+}
+
+function deleteMatchingDraft(store: IDBObjectStore, ids: string[]) {
+  const draft: IDBRequest<PhotoDraft | undefined> = store.get(photoDraftKey);
+  draft.onsuccess = () => {
+    if (draft.result && ids.includes(draft.result.id)) store.delete(photoDraftKey);
+  };
+  return draft;
+}
+
+export async function removeReviewPhotoDraft(id: string) {
+  await accessDocuments('readwrite', (store) => deleteMatchingDraft(store, [id]));
+}
+
+export async function removeReviewDocuments(ids: string[], includeDraft = true) {
+  const [firstId, ...otherIds] = ids;
+  if (!firstId) return;
+  await accessDocuments('readwrite', (store) => {
+    for (const id of ids) store.delete(`thumbnail:${id}`);
+    for (const id of otherIds) store.delete(pdfKey(id));
+    if (includeDraft) deleteMatchingDraft(store, ids);
+    return store.delete(pdfKey(firstId));
+  });
 }
 
 export function rebuildDocIndex(document: StoredDocument, blocks: TextBlock[]): DocIndex | null {

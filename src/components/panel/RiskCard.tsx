@@ -280,10 +280,7 @@ export default function RiskCard({ risk, dimensionName, mobileLayout, active, on
           {negotiationOpen && !checking && (
             <RiskNegotiationDialog risk={risk} onClose={() => setNegotiationOpen(false)} />
           )}
-          <p className="mt-1 text-[11px] leading-4 text-risk-info">
-            {dimensionName && `${dimensionName} · `}
-            {isPhoto ? '拍照识别，位置仅供参考' : '文字版，位置精确'}
-          </p>
+          {dimensionName && <p className="mt-1 text-[11px] leading-4 text-ink3">{dimensionName}</p>}
         </footer>
         {checking && (
           <div role="status" className="absolute inset-0 z-10 grid place-items-center rounded-control bg-surface/80 px-3 text-center text-body font-semibold text-primary-dark">

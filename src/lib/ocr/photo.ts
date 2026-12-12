@@ -2,8 +2,8 @@ import type { DocIndex, PhotoPage, PhotoReviewFile, TextBlock } from '@/lib/type
 import type { OcrBlock } from './blocks';
 
 const maxPhotoEdge = 3000;
-export const maxPhotoPages = 5;
-export type RecognizedPhoto = PhotoPage & { fileName: string; blocks: OcrBlock[] };
+export const maxPhotoPages = 10;
+export type RecognizedPhoto = PhotoPage & { blocks: OcrBlock[] };
 
 async function normalizePhoto(file: File) {
   const url = URL.createObjectURL(file);
@@ -42,10 +42,14 @@ function readAsDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-export function buildPhotoReview(pages: RecognizedPhoto[]): { file: PhotoReviewFile; docIndex: DocIndex } {
+export function buildPhotoReview(pages: RecognizedPhoto[], failedPages: number[] = []): { file: PhotoReviewFile; docIndex: DocIndex } {
   const [first, ...remaining] = pages;
-  if (!first || pages.length > maxPhotoPages) throw new Error('Invalid photo page count');
-  const fileName = pages.length === 1 ? first.fileName : `合同照片（${pages.length} 页）`;
+  if (!first || pages.length + failedPages.length > maxPhotoPages) throw new Error('Invalid photo page count');
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const time = `${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+  const fileName = `拍照合同-${date}_${time}`;
   const file: PhotoReviewFile = {
     fileName,
     fileBuffer: first.fileBuffer,
@@ -54,6 +58,7 @@ export function buildPhotoReview(pages: RecognizedPhoto[]): { file: PhotoReviewF
       width: first.width,
       height: first.height,
       additionalPages: remaining.map(({ fileBuffer, width, height }) => ({ fileBuffer, width, height })),
+      ...(failedPages.length > 0 && { failedPages }),
     },
   };
 
@@ -92,5 +97,5 @@ export async function recognizePhoto(file: File, signal: AbortSignal): Promise<R
   const { blocks } = await response.json() as { blocks: OcrBlock[] };
   if (!blocks?.length) throw new Error('No contract text found');
 
-  return { fileName: file.name || '合同照片', fileBuffer: await blob.arrayBuffer(), width, height, blocks };
+  return { fileBuffer: await blob.arrayBuffer(), width, height, blocks };
 }

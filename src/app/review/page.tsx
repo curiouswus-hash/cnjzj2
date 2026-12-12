@@ -7,14 +7,13 @@ import ImageViewer from '@/components/doc/ImageViewer';
 import PdfViewer, { type PdfViewerHandle } from '@/components/doc/PdfViewer';
 import ReviewDebugControls from '@/components/doc/ReviewDebugControls';
 import AuditDrawer from '@/components/log/AuditDrawer';
-import PlanTree from '@/components/panel/PlanTree';
 import RiskList, { type RiskListHandle } from '@/components/panel/RiskList';
 import { useContractReview } from '@/components/panel/useContractReview';
 import { getReviewDecision } from '@/lib/challenge';
 import { getPhotoLocation } from '@/lib/ocr/locate';
 import { emptyReview, useReviewStore } from '@/lib/store/review';
 import { readReviewSnapshot } from '@/lib/store/review-cache';
-import { readReviewDocument, rebuildDocIndex } from '@/lib/store/review-document';
+import { getActiveReviewId, isReviewId, readReviewDocument, rebuildDocIndex, rememberReviewFile } from '@/lib/store/review-document';
 import type { PhotoLocation, ReviewFile, RiskItem } from '@/lib/types';
 
 type QuoteRange = NonNullable<RiskItem['quoteRange']>;
@@ -37,63 +36,83 @@ const getViewportWidth = () => window.innerWidth;
 const getServerViewportWidth = () => null;
 
 export default function ReviewPage() {
-  const file = useReviewStore((state) => state.file);
-  const [entry, setEntry] = useState<{ file: ReviewFile | null; extractScale: number }>();
+  return (
+    <Suspense fallback={<ReviewLoading />}>
+      <ReviewRoute />
+    </Suspense>
+  );
+}
+
+function ReviewLoading() {
+  return <main className="mx-auto max-w-7xl px-4 pt-4 sm:px-5"><p role="status" className="text-risk-info">正在读取文档…</p></main>;
+}
+
+function ReviewRoute() {
+  const requestedId = useSearchParams().get('id');
+  return <ReviewEntry key={requestedId ?? undefined} requestedId={requestedId} />;
+}
+
+function ReviewEntry({ requestedId }: { requestedId: string | null }) {
+  const [entry, setEntry] = useState<{ id: string; file: ReviewFile; extractScale: number } | null>();
 
   useEffect(() => {
-    if (entry?.file === file) return;
     let alive = true;
 
     async function hydrateReview() {
-      let stored = file ? null : await readReviewDocument();
-      const activeFile = file ?? stored;
-      const snapshot = activeFile ? readReviewSnapshot(activeFile) : null;
-      const livePhotoIndex = file?.image ? useReviewStore.getState().docIndex : null;
-      if (file && !livePhotoIndex && (snapshot?.blocks || file.image)) stored = await readReviewDocument(file);
-      if (!alive || useReviewStore.getState().file !== file) return;
-
-      if (activeFile) {
-        const blocks = stored?.imageBlocks ?? snapshot?.blocks;
-        const docIndex = livePhotoIndex ?? (stored && blocks ? rebuildDocIndex(stored, blocks) : null);
-        const photoFile = activeFile.image ? activeFile : null;
-        useReviewStore.setState({
-          ...emptyReview,
-          file: activeFile,
-          sourceMode: photoFile ? 'image' : 'pdf',
-          docIndex,
-          ...(snapshot && {
-            phase: 'complete',
-            restored: true,
-            plan: snapshot.plan,
-            risks: photoFile && docIndex ? snapshot.risks.map((risk) => ({
-              ...risk,
-              ...getPhotoLocation(photoFile, docIndex.blocks, risk.quoteRange),
-            })) : snapshot.risks,
-            auditLog: snapshot.auditLog,
-          }),
-        });
+      const current = useReviewStore.getState();
+      const id = requestedId ?? getActiveReviewId() ?? current.reviewId;
+      if (!id || !isReviewId(id)) {
+        setEntry(null);
+        return;
       }
-      setEntry({ file: activeFile, extractScale: snapshot?.pdfScale ?? defaultExtractScale });
+
+      const cached = readReviewSnapshot(id);
+      const liveFile = !cached && current.reviewId === id && current.phase !== 'complete' ? current.file : null;
+      const stored = liveFile ? null : await readReviewDocument(id, { draft: !cached });
+      if (!alive) return;
+
+      const file = stored ?? liveFile;
+      if (!file) {
+        setEntry(null);
+        return;
+      }
+
+      const snapshot = cached?.fileName === file.fileName && cached.fileSize === file.fileBuffer.byteLength ? cached : null;
+      const blocks = snapshot?.blocks ?? stored?.imageBlocks;
+      const docIndex = stored && blocks ? rebuildDocIndex(stored, blocks) : liveFile ? current.docIndex : null;
+      const photoFile = file.image ? file : null;
+      useReviewStore.setState({
+        ...emptyReview,
+        reviewId: id,
+        file,
+        sourceMode: photoFile ? 'image' : 'pdf',
+        docIndex,
+        ...(snapshot && {
+          phase: 'complete',
+          restored: true,
+          plan: snapshot.plan,
+          risks: photoFile && docIndex ? snapshot.risks.map((risk) => ({
+            ...risk,
+            ...getPhotoLocation(photoFile, docIndex.blocks, risk.quoteRange),
+          })) : snapshot.risks,
+          auditLog: snapshot.auditLog,
+        }),
+      });
+      rememberReviewFile(id);
+      setEntry({ id, file, extractScale: snapshot?.pdfScale ?? defaultExtractScale });
     }
 
     void hydrateReview();
     return () => { alive = false; };
-  }, [entry, file]);
+  }, [requestedId]);
 
-  const loading = <main className="mx-auto max-w-7xl px-4 pt-4 sm:px-5"><p role="status" className="text-risk-info">正在读取文档…</p></main>;
-  if (entry?.file !== file) return loading;
-  if (entry.file) {
-    return (
-      <Suspense fallback={loading}>
-        <ReviewWorkspace file={entry.file} extractScale={entry.extractScale} />
-      </Suspense>
-    );
-  }
+  if (entry === undefined) return <ReviewLoading />;
+  if (entry) return <ReviewWorkspace key={entry.id} {...entry} />;
 
   return (
     <main className="grid min-h-dvh place-items-center px-4 py-8">
       <section className="w-full max-w-[640px] rounded-surface border border-border bg-surface p-6 text-center">
-        <h1 className="text-heading-lg font-semibold text-primary-dark">请先上传文件</h1>
+        <h1 className="text-heading-lg font-semibold text-primary-dark">{requestedId === null ? '请先上传文件' : '无法恢复这次审查'}</h1>
         <Link
           href="/"
           className="mt-4 inline-block rounded-control bg-primary px-4 py-2 font-semibold text-surface hover:bg-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
@@ -105,8 +124,9 @@ export default function ReviewPage() {
   );
 }
 
-function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScale: number }) {
+function ReviewWorkspace({ id, file, extractScale }: { id: string; file: ReviewFile; extractScale: number }) {
   const { fileBuffer, fileName } = file;
+  const failedPhotoPages = file.image?.failedPages;
   const debugEnabled = useSearchParams().get('debug') === '1';
   const doc = useReviewStore((state) => state.docIndex);
   const sourceMode = useReviewStore((state) => state.sourceMode);
@@ -125,7 +145,7 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
   const [activeTab, setActiveTab] = useState<ReviewTab>('results');
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, getViewportWidth, getServerViewportWidth);
   const mobileLayout = viewportWidth !== null && viewportWidth <= 900;
-  const { phase, dimensions, risks, planError, start, submitChallenge } = useContractReview(file, extractScale, previewRisk);
+  const { phase, dimensions, risks, planError, historyError, start, submitChallenge } = useContractReview(id, file, extractScale, previewRisk);
   const busy = phase === 'planning' || phase === 'reviewing';
   const checkingRisk = risks.some(({ status }) => status === 'challenged');
   const reparsing = restored && !doc && !extractError && !file.image;
@@ -263,13 +283,26 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
         </h1>
         <div className="ml-auto flex flex-wrap items-center gap-2.5">
           {summary && <div className="mobile:hidden">{summary}</div>}
-          {!restored && reviewButton}
+          {reviewButton}
+          {phase === 'complete' && (
+            <Link
+              href="/"
+              className="inline-flex shrink-0 items-center rounded-control border border-primary px-3.5 py-2 font-semibold text-primary hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              审查另一份
+            </Link>
+          )}
         </div>
       </header>
+      {!!failedPhotoPages?.length && (
+        <p role="alert" className="mb-3 shrink-0 rounded-control bg-risk-medium-bg px-3.5 py-2 text-auxiliary text-risk-medium mobile:mb-2">
+          第 {failedPhotoPages.join('、')} 页识别失败
+        </p>
+      )}
+      {historyError && <p role="alert" className="mb-3 shrink-0 rounded-control bg-risk-medium-bg px-3.5 py-2 text-auxiliary text-risk-medium">{historyError}</p>}
       {restored && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-control border border-primary/20 bg-primary-light px-3.5 py-2 text-primary-dark mobile:mb-2 mobile:shrink-0">
-          <p role="status" className="font-medium">已恢复上次审查结果</p>
-          {reviewButton}
+          <p role="status" className="font-medium">已恢复审查结果</p>
         </div>
       )}
       {debugEnabled && (
@@ -359,18 +392,11 @@ function ReviewWorkspace({ file, extractScale }: { file: ReviewFile; extractScal
               aria-label={mobileLayout ? undefined : '合同审查'}
               aria-hidden={!resultsVisible || undefined}
               tabIndex={mobileLayout && resultsVisible ? 0 : undefined}
-              className={`flex h-[var(--review-pane-height)] min-w-0 flex-col rounded-surface border border-border bg-surface mobile:col-start-1 mobile:row-start-1 mobile:h-auto mobile:min-h-0 mobile:overflow-y-auto mobile:overscroll-contain mobile:rounded-t-[0px] ${
+              className={`flex h-[var(--review-pane-height)] min-w-0 flex-col overflow-hidden rounded-surface border border-border bg-surface mobile:col-start-1 mobile:row-start-1 mobile:h-auto mobile:min-h-0 mobile:rounded-t-[0px] ${
                 resultsVisible ? '' : 'mobile:invisible mobile:pointer-events-none mobile:opacity-0'
               }`}
             >
               {summary && <div className="hidden shrink-0 border-b border-border px-3 py-2.5 mobile:block">{summary}</div>}
-              {dimensions.length > 0 && (
-                <PlanTree
-                  dimensions={dimensions}
-                  compact={mobileLayout || (phase === 'complete' && risks.length > 0)}
-                  onToggleFocus={(id) => riskListRef.current?.focusDimension(id, !mobileLayout)}
-                />
-              )}
               {coverageIncomplete && (
                 <p role="alert" className="border-b border-border bg-risk-medium-bg px-4 py-2 text-auxiliary text-risk-medium">
                   {failedDimensions.length > 0

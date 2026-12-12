@@ -1,11 +1,26 @@
 import { z } from 'zod';
-import { formatChallengeAuditMessage } from '@/lib/challenge';
+import { formatChallengeAuditMessage, getReviewDecision } from '@/lib/challenge';
 import { ContractTypeSchema, normalizeRiskDraft, RiskItemSchema } from '@/lib/llm/schema';
-import type { AuditEntry, ReviewFile, ReviewPlanWithProgress, RiskItem, TextBlock } from '@/lib/types';
-import { reviewCacheKey } from './review-document';
+import type { AuditEntry, DocIndex, ReviewFile, ReviewPlanWithProgress, RiskItem } from '@/lib/types';
+import { isReviewId, removeReviewDocuments, removeReviewPhotoDraft, storeReviewDocument } from './review-document';
 
-const version = 1;
-const maxCacheBytes = 2 * 1024 * 1024;
+const version = 2;
+const indexKey = 'review:index';
+const historyLimit = 5;
+const snapshotKey = (id: string) => `review:${id}`;
+const timestampSchema = z.int().min(0).max(8_640_000_000_000_000);
+
+const historyEntrySchema = z.object({
+  id: z.string().refine(isReviewId),
+  fileName: z.string(),
+  savedAt: timestampSchema,
+  highCount: z.int().nonnegative(),
+  midCount: z.int().nonnegative(),
+  pageCount: z.int().positive(),
+  sourceMode: z.enum(['pdf', 'image']),
+});
+
+export type ReviewHistoryEntry = z.infer<typeof historyEntrySchema>;
 
 const blockSchema = z.object({
   id: z.string(),
@@ -43,14 +58,14 @@ const reviewSnapshotSchema = z.object({
   risks: z.array(cachedRiskSchema).refine((risks) => risks.every(({ status }) => status !== 'challenged')),
   auditLog: z.array(z.object({
     id: z.string(),
-    at: z.int().min(0).max(8_640_000_000_000_000),
+    at: timestampSchema,
     type: z.enum(['tool', 'risk', 'challenge', 'retract', 'uphold', 'system']),
     message: z.string(),
     dimensionId: z.string().optional(),
     riskId: z.string().optional(),
   })),
-  blocks: z.array(blockSchema).optional(),
-  savedAt: z.int().nonnegative(),
+  blocks: z.array(blockSchema),
+  savedAt: timestampSchema,
 });
 
 type ReviewSnapshot = z.infer<typeof reviewSnapshotSchema>;
@@ -78,49 +93,162 @@ function restoreLegacyAuditLog({ auditLog, plan, risks }: ReviewSnapshot): Audit
   });
 }
 
-export function clearReviewSnapshot(file: ReviewFile) {
-  try {
-    window.localStorage.removeItem(reviewCacheKey(file));
-  } catch {
-    // Storage may be unavailable in the current browser context.
+function removeLegacyReviews(storage: Storage) {
+  for (let index = storage.length - 1; index >= 0; index--) {
+    const key = storage.key(index);
+    if (key && (key.startsWith('review:image:') || /^review:[\s\S]+:\d+$/.test(key))) storage.removeItem(key);
   }
 }
 
-export function readReviewSnapshot(file: ReviewFile): ReviewSnapshot | null {
+function readHistoryIndex(storage: Storage): ReviewHistoryEntry[] {
+  const raw = storage.getItem(indexKey);
+  if (raw === null) return [];
+
+  let values: unknown;
   try {
-    const raw = window.localStorage.getItem(reviewCacheKey(file));
+    values = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(values)) return [];
+
+  const entries = new Map<string, ReviewHistoryEntry>();
+  for (const value of values) {
+    const entry = historyEntrySchema.safeParse(value);
+    if (entry.success && !entries.has(entry.data.id)) entries.set(entry.data.id, entry.data);
+  }
+  return [...entries.values()].sort((a, b) => b.savedAt - a.savedAt);
+}
+
+export function listReviewHistory(): ReviewHistoryEntry[] {
+  try {
+    const storage = window.localStorage;
+    removeLegacyReviews(storage);
+    return readHistoryIndex(storage).filter(({ id }) => storage.getItem(snapshotKey(id)) !== null).slice(0, historyLimit);
+  } catch {
+    return [];
+  }
+}
+
+export function readReviewSnapshot(id: string): ReviewSnapshot | null {
+  try {
+    const storage = window.localStorage;
+    removeLegacyReviews(storage);
+    if (!isReviewId(id)) return null;
+    const raw = storage.getItem(snapshotKey(id));
     if (raw === null) return null;
     const result = reviewSnapshotSchema.safeParse(JSON.parse(raw));
-    if (result.success && result.data.fileName === file.fileName && result.data.fileSize === file.fileBuffer.byteLength) {
+    if (result.success) {
       return { ...result.data, risks: result.data.risks.map(normalizeRiskDraft), auditLog: restoreLegacyAuditLog(result.data) };
     }
   } catch {
     // An unreadable snapshot is treated as a cache miss.
   }
-  clearReviewSnapshot(file);
   return null;
 }
 
-export function writeReviewSnapshot(
-  file: ReviewFile,
-  pdfScale: number,
-  { plan, risks, auditLog, blocks }: { plan: ReviewPlanWithProgress; risks: RiskItem[]; auditLog: AuditEntry[]; blocks: TextBlock[] },
-) {
-  const key = reviewCacheKey(file);
-  const snapshot = { version, fileName: file.fileName, fileSize: file.fileBuffer.byteLength, pdfScale, plan, risks, auditLog, savedAt: Date.now() };
-  try {
-    const withBlocks = JSON.stringify({ ...snapshot, blocks });
-    if (new Blob([withBlocks]).size <= maxCacheBytes) {
-      window.localStorage.setItem(key, withBlocks);
-      return;
-    }
-  } catch {
-    // Retry with the compact snapshot if the full one exceeds the available quota.
-  }
+let pendingMutation = Promise.resolve();
 
-  try {
-    window.localStorage.setItem(key, JSON.stringify(snapshot));
-  } catch {
-    // Reviewing still works when neither snapshot fits.
-  }
+function mutateHistory(mutation: () => Promise<void>) {
+  const result = pendingMutation.then(async () => {
+    const locks = window.navigator.locks;
+    if (locks) await locks.request(indexKey, mutation);
+    else await mutation();
+  });
+  pendingMutation = result.then(() => {}, () => {});
+  return result;
+}
+
+async function removeHistoryData(storage: Storage, ids: string[]) {
+  await removeReviewDocuments(ids);
+  for (const id of ids) storage.removeItem(snapshotKey(id));
+}
+
+export function removeReviewHistory(id: string) {
+  return mutateHistory(async () => {
+    if (!isReviewId(id)) return;
+    const storage = window.localStorage;
+    const remaining = readHistoryIndex(storage).filter((entry) => entry.id !== id);
+    await removeHistoryData(storage, [id]);
+    storage.setItem(indexKey, JSON.stringify(remaining));
+  });
+}
+
+export function clearReviewHistory() {
+  return mutateHistory(async () => {
+    const storage = window.localStorage;
+    const ids = readHistoryIndex(storage).map(({ id }) => id);
+    await removeHistoryData(storage, ids);
+    storage.removeItem(indexKey);
+  });
+}
+
+export function writeReviewSnapshot(
+  id: string,
+  file: ReviewFile,
+  doc: DocIndex,
+  pdfScale: number,
+  { plan, risks, auditLog }: { plan: ReviewPlanWithProgress; risks: RiskItem[]; auditLog: AuditEntry[] },
+  mode: 'review' | 'challenge' = 'review',
+) {
+  return mutateHistory(async () => {
+    const storage = window.localStorage;
+    removeLegacyReviews(storage);
+    const index = readHistoryIndex(storage);
+    const existing = index.find((entry) => entry.id === id);
+    if (mode === 'challenge' && !existing) return;
+
+    const savedAt = mode === 'challenge' && existing ? existing.savedAt : Math.max(Date.now(), index[0]?.savedAt ?? 0);
+    const currentRisks = risks.filter((risk) => getReviewDecision(risk) !== 'retract');
+    const settledRisks = risks.map((risk) => {
+      if (risk.status !== 'challenged') return risk;
+      const decision = getReviewDecision(risk);
+      return { ...risk, status: decision === 'retract' ? 'retracted' : decision === 'uphold' ? 'upheld' : 'proposed' };
+    });
+    const entry: ReviewHistoryEntry = {
+      id, fileName: file.fileName, savedAt, pageCount: doc.pageCount, sourceMode: file.image ? 'image' : 'pdf',
+      highCount: currentRisks.filter(({ level }) => level === 'high').length,
+      midCount: currentRisks.filter(({ level }) => level === 'medium').length,
+    };
+    const nextIndex = [entry, ...index.filter((item) => item.id !== id)].sort((a, b) => b.savedAt - a.savedAt);
+    const expired = nextIndex.slice(historyLimit).map((item) => item.id);
+    const retained = JSON.stringify(nextIndex.slice(0, historyLimit));
+    const indexGrowth = Math.max(0, retained.length - (storage.getItem(indexKey)?.length ?? 0));
+    const key = snapshotKey(id);
+    const previous = storage.getItem(key);
+    const snapshot = JSON.stringify({
+      version, fileName: file.fileName, fileSize: file.fileBuffer.byteLength, pdfScale,
+      plan, risks: settledRisks, auditLog, blocks: doc.blocks, savedAt,
+    });
+
+    const expiredSnapshots = expired.map((expiredId) => {
+      const expiredKey = snapshotKey(expiredId);
+      return { key: expiredKey, value: storage.getItem(expiredKey) };
+    });
+    if (!existing) await storeReviewDocument(id, file, doc);
+    let removedExpiredDocuments = false;
+    try {
+      // Reclaim snapshot space before replacing one of the five entries.
+      for (const expired of expiredSnapshots) storage.removeItem(expired.key);
+      // Reserve room for a larger index before deleting any evicted binaries.
+      const padding = expired.length > 0 ? ' '.repeat(indexGrowth) : '';
+      storage.setItem(key, snapshot + padding);
+      await removeReviewDocuments(expired);
+      removedExpiredDocuments = true;
+      if (padding) storage.setItem(key, snapshot);
+      storage.setItem(indexKey, retained);
+    } catch (error) {
+      if (!existing) await removeReviewDocuments([id], false).catch(() => {});
+      if (previous === null) storage.removeItem(key);
+      else storage.setItem(key, previous);
+      if (!removedExpiredDocuments) {
+        for (const { key, value } of expiredSnapshots) {
+          if (value !== null) storage.setItem(key, value);
+        }
+      }
+      throw error;
+    }
+
+    if (!existing && file.image) void removeReviewPhotoDraft(id).catch(() => {});
+  });
 }

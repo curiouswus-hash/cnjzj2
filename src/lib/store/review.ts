@@ -5,6 +5,7 @@ type Phase = 'idle' | 'planning' | 'reviewing' | 'complete';
 export type NegotiationCache = Record<`${string}:${NegotiationTone}`, string>;
 
 type ReviewStore = {
+  reviewId: string | null;
   file: ReviewFile | null;
   sourceMode: SourceMode;
   docIndex: DocIndex | null;
@@ -15,10 +16,8 @@ type ReviewStore = {
   negotiationCache: NegotiationCache;
   restored: boolean;
   auditLog: AuditEntry[];
-  focusedDimensionId: string | null;
-  setFile: (file: ReviewFile) => void;
-  setPhoto: (file: PhotoReviewFile, docIndex: DocIndex) => void;
-  setFocusedDimensionId: (dimensionId: string | null) => void;
+  setFile: (id: string, file: ReviewFile) => void;
+  setPhoto: (id: string, file: PhotoReviewFile, docIndex: DocIndex) => void;
   pushAudit: (entry: Omit<AuditEntry, 'id'>) => void;
 };
 
@@ -30,16 +29,15 @@ export const emptyReview = {
   negotiationCache: {},
   restored: false,
   auditLog: [],
-  focusedDimensionId: null,
-} satisfies Pick<ReviewStore, 'phase' | 'plan' | 'planError' | 'risks' | 'negotiationCache' | 'restored' | 'auditLog' | 'focusedDimensionId'>;
+} satisfies Pick<ReviewStore, 'phase' | 'plan' | 'planError' | 'risks' | 'negotiationCache' | 'restored' | 'auditLog'>;
 
 export const useReviewStore = create<ReviewStore>((set) => ({
   ...emptyReview,
+  reviewId: null,
   file: null,
   sourceMode: 'pdf',
   docIndex: null,
-  setFile: (file) => set({ ...emptyReview, file, sourceMode: file.image ? 'image' : 'pdf', docIndex: null }),
-  setPhoto: (file, docIndex) => set({ ...emptyReview, file, sourceMode: 'image', docIndex }),
-  setFocusedDimensionId: (focusedDimensionId) => set({ focusedDimensionId }),
+  setFile: (reviewId, file) => set({ ...emptyReview, reviewId, file, sourceMode: file.image ? 'image' : 'pdf', docIndex: null }),
+  setPhoto: (reviewId, file, docIndex) => set({ ...emptyReview, reviewId, file, sourceMode: 'image', docIndex }),
   pushAudit: (entry) => set(({ auditLog }) => ({ auditLog: [...auditLog, { ...entry, id: String(auditLog.length + 1) }] })),
 }));

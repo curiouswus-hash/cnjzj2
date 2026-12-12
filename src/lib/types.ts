@@ -25,7 +25,14 @@ export type PhotoPage = { fileBuffer: ArrayBuffer; width: number; height: number
 export type PhotoLocation = { approxPage: number; approxPercent: number };
 
 export type PhotoReviewFile = ReviewFileData & {
-  image: { id: string; width: number; height: number; additionalPages?: PhotoPage[] };
+  image: {
+    id: string;
+    width: number;
+    height: number;
+    additionalPages?: PhotoPage[];
+    // Page numbers in the capture list when recognition started.
+    failedPages?: number[];
+  };
 };
 
 export type ReviewFile = (ReviewFileData & { image?: undefined }) | PhotoReviewFile;
