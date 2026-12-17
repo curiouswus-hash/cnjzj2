@@ -1,10 +1,14 @@
-import pdfjs, { type PDFPageProxy } from 'pdfjs-dist';
+import * as pdfjsModule from 'pdfjs-dist';
+import type { PDFPageProxy } from 'pdfjs-dist';
 import type { TextContent } from 'pdfjs-dist/types/src/display/api';
 
-// pdfjs-dist 3.x is CommonJS; a default import keeps named exports working under
-// both the Next.js bundler and Node's native ESM loader (used by node:test).
-export const { renderTextLayer, Util } = pdfjs;
-const { getDocument, GlobalWorkerOptions } = pdfjs;
+// pdfjs-dist 3.x ships CommonJS: the Next.js bundle exposes its exports on the
+// module namespace, while Node's native ESM loader (node:test) exposes them on
+// `default`. Support both so PDF viewing and tests use the same module.
+const pdfjs = ((pdfjsModule as unknown as { default?: typeof pdfjsModule }).default
+  ?? pdfjsModule) as typeof pdfjsModule;
+const { getDocument, GlobalWorkerOptions, renderTextLayer, Util } = pdfjs;
+export { renderTextLayer, Util };
 
 const textByFile = new WeakMap<ArrayBuffer, Map<number, Promise<TextContent>>>();
 const cancelledTextRead = new Error('PDF page text read cancelled');

@@ -129,5 +129,5 @@ test('download names discard path separators, reserved characters and long suffi
   assert.doesNotMatch(name, /[\\/?]/);
   assert.match(name, /^签约前审查报告-.*-\d{8}\.md$/);
   assert.match(reportFileName('', 'json'), /^签约前审查报告-合同-\d{8}\.json$/);
-  assert.match(reportFileName(' 文'.trim().repeat(45) + '.pdf', 'html'), /^签约前审查报告-文{40}-\d{8}\.html$/);
+  assert.match(reportFileName('文'.repeat(45) + '.pdf', 'html'), /^签约前审查报告-文{40}-\d{8}\.html$/);
 });

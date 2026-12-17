@@ -52,7 +52,7 @@ function describeTool({ name, summary, result }: ToolTrace) {
   const reference = result.applicable === false || result.referenceOnly === true;
   const law = typeof result.law === 'string' && result.law ? `${reference ? '参照条文' : '依据'}：${result.law}` : '';
   const notes = [reference && referenceNote, law].filter(Boolean).join('，');
-  return { reference, text: `${name}：${summary}${notes ? `（${notes}）` : ''}` };
+  return { reference, law, description: `${name}：${summary}`, notes };
 }
 
 function describeRisk(risk: RiskItem) {
@@ -171,7 +171,8 @@ export function buildReportMarkdown(input: ReportInput): string {
       `#### ${i + 1}. ${markdown(risk.title)}`, '',
       '- 原文：', '', blockquote(risk.quote, '  '), '',
       `- 问题：${markdown(risk.issue)}`, `- 建议改法：${markdown(risk.advice)}`,
-      `- 核验：${verification}`, ...tools.map(({ text }) => `- 工具计算：${markdown(text)}`),
+      `- 核验：${verification}`,
+      ...tools.map(({ description, notes }) => `- 工具计算：${markdown(description)}${notes ? `（${markdown(notes)}）` : ''}`),
       `- 法条依据：${markdown(basis)}`, `- 复核记录：${review}`, '',
     ));
   }
@@ -214,7 +215,8 @@ blockquote { border-left:3px solid #c0c4d4; padding:4px 12px; color:#444c60; bac
 .high { border-left:4px solid #c13939 }
 .medium { border-left:4px solid #d58a13 }
 .info { border-left:4px solid #64748b }
-.reference { color:#914906; background:#fff4da; border:1px solid #e6b861; border-radius:4px; padding:1px 5px }
+.reference { display:inline-block; max-width:100%; box-sizing:border-box; color:#914906;
+  background:#fff4da; border:1px solid #e6b861; border-radius:4px; padding:1px 5px }
 footer { margin-top:2em; border-top:1px solid #dcdde6; padding-top:.8em; text-align:center }
 @media print {
   body { max-width:none; font-size:11pt; padding:0; print-color-adjust:exact; -webkit-print-color-adjust:exact }
@@ -228,7 +230,9 @@ function riskHtml({ risk, verification, tools, basis, review }: ReturnType<typeo
     <p>问题：${escapeHtml(risk.issue)}</p>
     <p class="pre"><b>建议改法：</b>${escapeHtml(risk.advice)}</p>
     <p>核验：${escapeHtml(verification)}</p>
-    ${tools.map(({ reference, text }) => `<p>工具计算：${reference ? '<b class="reference">仅参照</b> ' : ''}${escapeHtml(text)}</p>`).join('')}
+    ${tools.map(({ reference, description, law }) => `<p>工具计算：${escapeHtml(description)}
+      ${reference ? `<b class="reference">${referenceNote}</b>` : ''}
+      ${law ? `<br>${escapeHtml(law)}` : ''}</p>`).join('')}
     <p>法条依据：${escapeHtml(basis)}</p>
     <p>复核记录：${escapeHtml(review)}</p>
   </article>`;

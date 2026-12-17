@@ -32,14 +32,21 @@ function download(fileName: string, ext: Extension, content: string) {
 }
 
 function printHtml(html: string, fallback: () => void) {
+  const trigger = document.activeElement;
   const frame = document.createElement('iframe');
+  frame.tabIndex = -1;
   frame.setAttribute('aria-hidden', 'true');
   frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0';
   let finished = false;
   let timer: number;
+  function restoreFocus() {
+    if (document.activeElement === frame && trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
+  }
   function cleanup() {
+    if (finished) return;
     finished = true;
     window.clearTimeout(timer);
+    restoreFocus();
     frame.remove();
   }
   function blocked() {
@@ -58,6 +65,8 @@ function printHtml(html: string, fallback: () => void) {
       target.addEventListener('afterprint', cleanup, { once: true });
       target.focus();
       target.print();
+      // Some browsers return before firing afterprint. Keep Esc in the dialog.
+      restoreFocus();
     } catch {
       blocked();
     }
