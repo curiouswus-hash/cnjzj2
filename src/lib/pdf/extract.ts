@@ -1,6 +1,6 @@
 import type { DocIndex, TextBlock } from '@/lib/types';
 
-const MAX_PAGES = 12;
+const MAX_PAGES = 80;
 
 /**
  * 修复 PDF 文字层把汉字映射成部首的问题。
@@ -120,7 +120,9 @@ export async function extractDocIndex(
 
   const blocks: TextBlock[] = [];
   let fullText = '';
-  const pageCount = Math.min(pdf.numPages, maxPages);
+  const totalPages = pdf.numPages;
+  const pageCount = Math.min(totalPages, maxPages);
+  const truncated = totalPages > pageCount;
 
   try {
     for (let n = 1; n <= pageCount; n++) {
@@ -174,5 +176,5 @@ export async function extractDocIndex(
     await pdf.destroy();
   }
 
-  return { fileName, pageCount, fullText, blocks };
+  return { fileName, pageCount, totalPages, truncated, fullText, blocks };
 }

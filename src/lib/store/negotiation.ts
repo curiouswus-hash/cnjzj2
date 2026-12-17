@@ -1,4 +1,6 @@
 import type { NegotiationResult, NegotiationTone, RiskItem } from '@/lib/types';
+import { followUpMapping, maskDeep, restoreText } from '@/lib/privacy/redact';
+import { getRedaction } from '@/lib/privacy/session';
 import { useReviewStore, type NegotiationCache } from './review';
 
 type Entry = { pending?: Promise<void>; cached?: boolean };
@@ -17,7 +19,7 @@ export async function requestNegotiation(risk: RiskItem, tone: NegotiationTone, 
   const state = useReviewStore.getState();
   const contractType = state.plan?.contractType;
   const fullText = state.docIndex?.fullText;
-  if (!contractType || !fullText?.trim() || !state.risks.includes(risk)) {
+  if (!state.reviewId || !contractType || !fullText?.trim() || !state.risks.includes(risk)) {
     throw new Error('合同或结论尚未就绪，请重试。');
   }
 
@@ -31,14 +33,18 @@ export async function requestNegotiation(risk: RiskItem, tone: NegotiationTone, 
   if (entry.pending) return entry.pending;
 
   const riskId = risk.id;
+  const redaction = getRedaction(state.reviewId, fullText);
+  const mapping = redaction ? followUpMapping(redaction.mapping, [
+    ...(risk.challengeHistory ?? []).flatMap(({ reason, reply }) => [reason, reply]), previousScript ?? '',
+  ]) : [];
   entry.pending = fetch('/api/negotiate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       riskId,
-      risk: { ...risk, negotiation: previousScript?.trim() ? { script: previousScript, tone } : undefined },
+      risk: maskDeep({ ...risk, negotiation: previousScript?.trim() ? { script: previousScript, tone } : undefined }, mapping),
       contractType,
-      fullText,
+      fullText: redaction?.masked ?? fullText,
       tone,
     }),
   }).catch(() => {
@@ -51,7 +57,7 @@ export async function requestNegotiation(risk: RiskItem, tone: NegotiationTone, 
     if (!response.ok || !payload?.ok || typeof script !== 'string' || (!script.trim() && incomplete !== true)) {
       throw new Error(typeof payload?.error === 'string' ? payload.error : generationError);
     }
-    const result: NegotiationResult = incomplete === true ? { script, incomplete } : { script };
+    const result: NegotiationResult = { script: restoreText(script, mapping), ...(incomplete === true && { incomplete }) };
     useReviewStore.setState((current) => {
       if (!current.risks.includes(risk)) return current;
       entry.cached = true;

@@ -6,7 +6,10 @@ import { streamNdjson, type StreamEvent } from '@/lib/llm/ndjson';
 import { ContractTypeSchema } from '@/lib/llm/schema';
 import { sanitizeReportText, sanitizeReviewFinding } from '@/lib/review-output';
 
+export const maxDuration = 60;
+
 const ReviewBaseSchema = z.object({
+  mode: z.enum(['fast', 'deep']).optional(),
   fullText: z.string().refine((text) => text.trim().length > 0),
   contractType: ContractTypeSchema,
 });
@@ -46,7 +49,9 @@ export async function POST(request: Request): Promise<Response> {
       return write(event);
     };
     if ('dimensions' in data) {
-      const runReview = process.env.CONTRACT_REVIEW_MODE === 'two-stage' ? reviewContract : reviewContractByDimension;
+      const useTwoStage = data.mode === 'deep'
+        || (data.mode === undefined && process.env.CONTRACT_REVIEW_MODE === 'two-stage');
+      const runReview = useTwoStage ? reviewContract : reviewContractByDimension;
       const result = await runReview(data, writeProgress, request.signal);
       for (const risk of result.risks) {
         if (!write({ type: 'risk', data: sanitizeReviewFinding(risk, contractType) })) return;

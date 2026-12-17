@@ -26,6 +26,7 @@ const semanticConflict = {
 process.env.DEEPSEEK_API_KEY = 'mock-key';
 process.env.DEEPSEEK_BASE_URL = 'http://127.0.0.1:9';
 let failSemanticReview = false;
+let rawConflicts;
 mock.method(globalThis, 'fetch', async (_url, { body }) => {
   const { messages, tools } = JSON.parse(body);
   const input = JSON.parse(messages.at(-1).content);
@@ -34,6 +35,7 @@ mock.method(globalThis, 'fetch', async (_url, { body }) => {
     assert.equal(tools, undefined);
     assert.equal(Object.hasOwn(input, 'statuteCandidates'), false);
     if (failSemanticReview) return Response.json({}, { status: 401 });
+    if (rawConflicts) return Response.json({ choices: [{ message: { content: rawConflicts } }] });
     const conflicts = [];
     if (input.contractText.includes(landlordClause)) {
       conflicts.push(semanticConflict, { ...semanticConflict, title: '虚构源文问题', secondQuote: '原文中没有这条约定。' });
@@ -141,4 +143,44 @@ test('accepts equal amounts and numbering restarts in a separate attachment', as
     '第二条 门禁卡一张。',
   ].join('\n');
   assert.deepEqual(risks(await run({ fullText, contractType: 'lease', dimension: selfCheckDimension })), []);
+});
+
+test('isolates invalid conflicts and locates long quotes before shortening the display', async () => {
+  const firstQuote = '出租方承担设施维修责任。'.repeat(10);
+  const secondQuote = '承租方承担设施维修责任。'.repeat(10);
+  const long = {
+    title: '  ' + '设施维修责任'.repeat(10), firstQuote, secondQuote,
+    conflict: '设施维修责任不一致。'.repeat(10), advice: '请双方明确设施维修责任。'.repeat(20),
+  };
+  const valid = { ...semanticConflict, firstQuote: landlordClause.slice(4), secondQuote: tenantClause.slice(4) };
+  const fullText = [valid.firstQuote, valid.secondQuote, firstQuote, secondQuote].join('\n');
+  rawConflicts = JSON.stringify({ conflicts: [
+    valid, long, { ...valid, title: '缺少建议字段', advice: undefined },
+    null, { ...long, title: '没有原文支持', firstQuote: firstQuote.slice(0, 80) + '不存在' },
+  ] });
+  try {
+    const events = await run({ fullText, contractType: 'lease', dimension: selfCheckDimension });
+    assert.ok(events.some(({ type }) => type === 'reviewed'));
+    assert.ok(!events.some((event) => event.warning));
+    const findings = risks(events);
+    assert.deepEqual(findings.map(({ title }) => title), [semanticConflict.title, long.title.trim().slice(0, 40)]);
+    assert.equal(findings[1].quote, firstQuote);
+    assert.equal(findings[1].advice.length, 200);
+    assert.ok(findings[1].issue.endsWith(long.conflict.slice(0, 60)));
+  } finally {
+    rawConflicts = undefined;
+  }
+});
+
+test('invalid JSON and invalid envelopes still fail the semantic check and surface an audit warning', async () => {
+  try {
+    for (const raw of ['{', '{"conflicts":null}']) {
+      rawConflicts = raw;
+      const events = await run({ ...sampleBody, dimension: selfCheckDimension });
+      assert.ok(events.some((event) => event.warning && /JSON|条款对照格式不正确/u.test(event.message)));
+      assert.ok(!events.some(({ type }) => type === 'reviewed'));
+    }
+  } finally {
+    rawConflicts = undefined;
+  }
 });

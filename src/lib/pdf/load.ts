@@ -1,7 +1,10 @@
-import { getDocument, GlobalWorkerOptions, type PDFPageProxy } from 'pdfjs-dist';
+import pdfjs, { type PDFPageProxy } from 'pdfjs-dist';
 import type { TextContent } from 'pdfjs-dist/types/src/display/api';
 
-export { renderTextLayer, Util } from 'pdfjs-dist';
+// pdfjs-dist 3.x is CommonJS; a default import keeps named exports working under
+// both the Next.js bundler and Node's native ESM loader (used by node:test).
+export const { renderTextLayer, Util } = pdfjs;
+const { getDocument, GlobalWorkerOptions } = pdfjs;
 
 const textByFile = new WeakMap<ArrayBuffer, Map<number, Promise<TextContent>>>();
 const cancelledTextRead = new Error('PDF page text read cancelled');

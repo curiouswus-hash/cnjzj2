@@ -174,7 +174,7 @@ export default function AuditDrawer({ expanded, mobileLayout, onToggle, onLocate
     <>
       <section
         aria-label="审计日志"
-        className={`fixed inset-x-0 bottom-0 z-20 flex h-[200px] flex-col overflow-hidden bg-surface transition-[max-height] duration-200 ease-out motion-reduce:transition-none mobile:h-[var(--audit-bar-height)] mobile:max-h-none mobile:pb-[env(safe-area-inset-bottom)] mobile:transition-none ${
+        className={`fixed inset-x-0 bottom-0 z-20 flex h-[200px] flex-col overflow-hidden bg-surface transition-[max-height] duration-200 ease-out motion-reduce:transition-none mobile:h-[var(--audit-bar-height)] mobile:max-h-none mobile:pb-[calc(env(safe-area-inset-bottom)+64px)] mobile:transition-none ${
           showDesktopDrawer ? 'max-h-[200px]' : 'max-h-[44px]'
         }`}
       >

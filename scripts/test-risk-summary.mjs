@@ -54,3 +54,51 @@ test('keeps every unique risk in input order', () => {
 
   assert.deepEqual(summarizeRisks([...info, medium, high]), [...info, medium, high]);
 });
+
+test('merges similar overtime findings and keeps the high risk regardless of input order', () => {
+  const high = risk('high', 'high', 0, 100, '实习期间加班不另付报酬，也不安排补休。', '加班不另付报酬也不安排补休');
+  const medium = risk('medium', 'medium', 0, 100, '实习期间加班不另付报酬，也不补休。', '加班不另付报酬也不补休');
+  assert.deepEqual(summarizeRisks([medium, high]), [high]);
+  assert.deepEqual(summarizeRisks([high, medium]), [high]);
+  assert.deepEqual(summarizeRisks([{ ...medium, requiredKeyword: '报酬' }, { ...high, requiredKeyword: '报酬' }]),
+    [{ ...high, requiredKeyword: '报酬' }]);
+});
+
+test('requires over 60 percent quote overlap and at least 60 percent bigram similarity for different titles', () => {
+  const high = risk('high', 'high', 0, 100, '甲乙丙丁戊', '第一处问题');
+  const similar = risk('similar', 'medium', 39, 139, '甲 乙，丙丁己', '相近的问题');
+  const boundary = { ...similar, quoteRange: { start: 40, end: 140 } };
+  const different = { ...similar, issue: '甲乙丙丁己庚' };
+  assert.deepEqual(summarizeRisks([high, similar]), [high]);
+  assert.deepEqual(summarizeRisks([high, boundary]), [high, boundary]);
+  assert.deepEqual(summarizeRisks([high, different]), [high, different]);
+});
+
+test('keeps distinct issues and conflicting mandatory keywords even on the same quote', () => {
+  const term = risk('term', 'high', 0, 100, '约定的服务期过长，限制离职选择。', '服务期过长');
+  const penalty = risk('penalty', 'medium', 0, 100, '提前离职须支付五万元违约金。', '违约金五万');
+  assert.deepEqual(summarizeRisks([term, penalty]), [term, penalty]);
+  const issue = '服务期内提前离职须支付五万元违约金。';
+  const mandatory = [{ ...term, issue, requiredKeyword: '服务期' }, { ...penalty, issue, requiredKeyword: '违约金' }];
+  assert.deepEqual(summarizeRisks(mandatory), mandatory);
+});
+
+test('an ordinary high risk cannot displace a near-duplicate mandatory penalty finding', () => {
+  const high = risk('high', 'high', 0, 100, '提前解约须支付五万元违约金，金额与实际损失可能不符。', '违约金过高');
+  const required = {
+    ...risk('required', 'medium', 0, 100, '提前解约须支付五万元违约金，金额与实际损失不符。', '违约金五万元'),
+    requiredKeyword: '违约金',
+  };
+  assert.deepEqual(summarizeRisks([high, required]), [high, required]);
+  assert.deepEqual(summarizeRisks([required, high]), [required, high]);
+});
+
+test('keeps similar findings with conflicting deadlines or substituted pending titles', () => {
+  const first = risk('first', 'high', 0, 100, '乙方在收到通知后三日内应书面提出异议。', '首次异议期限');
+  const second = risk('second', 'medium', 0, 100, '乙方在收到通知后五日内应书面提出异议。', '再次异议期限');
+  assert.deepEqual(summarizeRisks([first, second]), [first, second]);
+
+  const pending = ['甲方应退还押金', '甲方应退还租金'].map((issue) =>
+    risk(issue, 'medium', 0, 100, `${issue}。待核对：逐句引文核验未完成。`, '合同约定待核对'));
+  assert.deepEqual(summarizeRisks(pending, (item) => item.issue), pending);
+});

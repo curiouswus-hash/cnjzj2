@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, type PointerEvent } from 'react';
+import { useEffect, useState, type PointerEvent } from 'react';
 import { selfCheckDimension } from '@/lib/agent/plan-rules';
 import { getReviewDecision, maxChallengeCount } from '@/lib/challenge';
 import { useReviewStore } from '@/lib/store/review';
 import type { RiskItem, Statute } from '@/lib/types';
+import EvidenceChain from './EvidenceChain';
 import RiskChallengeDialog from './RiskChallengeDialog';
 import RiskNegotiationDialog from './RiskNegotiationDialog';
 
@@ -20,6 +21,8 @@ type Props = {
   mobileLayout: boolean;
   active: boolean;
   onLocate: () => void;
+  autoOpenNegotiation?: boolean;
+  onNegotiationOpened?: () => void;
   onChallenge: (reason: string) => Promise<void>;
 };
 
@@ -27,9 +30,11 @@ function formatStatute({ code, article, text }: Statute) {
   return `${code}${article}。${text}`;
 }
 
-export default function RiskCard({ risk, dimensionName, mobileLayout, active, onLocate, onChallenge }: Props) {
+export default function RiskCard({
+  risk, dimensionName, mobileLayout, active, onLocate, onChallenge, autoOpenNegotiation, onNegotiationOpened,
+}: Props) {
   const isPhoto = useReviewStore((state) => state.sourceMode === 'image');
-  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [detailsExpanded, setDetailsExpanded] = useState(risk.level === 'high');
   const [challengeOpen, setChallengeOpen] = useState(false);
   const [negotiationOpen, setNegotiationOpen] = useState(false);
   const [draftReason, setDraftReason] = useState('');
@@ -40,7 +45,7 @@ export default function RiskCard({ risk, dimensionName, mobileLayout, active, on
   const detailsId = `risk-${risk.id}-details`;
   const historyOpen = historyVisibility !== null;
   const style = levelStyles[risk.level];
-  const compact = risk.level === 'high';
+  const compact = risk.level === 'high' && mobileLayout;
   const collapsible = compact || mobileLayout;
   const expanded = !collapsible || detailsExpanded;
   const checking = risk.status === 'challenged';
@@ -69,6 +74,13 @@ export default function RiskCard({ risk, dimensionName, mobileLayout, active, on
   const statusLabel = retracted
     ? '结论已撤回 · 仅保留建议'
     : upheld ? ['结论维持', evidenceLabel].filter(Boolean).join(' · ') : evidenceLabel;
+
+  useEffect(() => {
+    if (!autoOpenNegotiation) return;
+    setDetailsExpanded(true);
+    setNegotiationOpen(true);
+    onNegotiationOpened?.();
+  }, [autoOpenNegotiation, onNegotiationOpened]);
 
   function previewHistory(event: PointerEvent<HTMLElement>) {
     if (event.pointerType === 'mouse') setHistoryVisibility((current) => current ?? 'hover');
@@ -194,6 +206,7 @@ export default function RiskCard({ risk, dimensionName, mobileLayout, active, on
               <dt className="font-semibold text-primary-dark">建议</dt>
               <dd>{risk.advice}</dd>
             </dl>
+            <EvidenceChain risk={risk} />
             {risk.review && (
               <p role="status" className="mt-2 whitespace-pre-line break-words border-t border-border pt-2 text-black">
                 <span className="mr-1 font-semibold">复核理由</span>{risk.review.reason}
@@ -209,6 +222,12 @@ export default function RiskCard({ risk, dimensionName, mobileLayout, active, on
         >
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mobile:gap-y-2">
             {statusLabel && <span className={reviewed ? 'font-medium text-black' : 'text-risk-info'}>{statusLabel}</span>}
+            {risk.level === 'high' && (
+              <span className="text-risk-info">
+                {risk.verification?.status === 'supported' ? '逐句核验通过'
+                  : !risk.verification || risk.verification.status === 'pending' ? '核验未完成' : '待核对'}
+              </span>
+            )}
             <div
               className={`ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 mobile:w-full mobile:grid-cols-2 mobile:items-stretch mobile:gap-2 ${expanded ? 'mobile:grid' : 'mobile:hidden'}`}
               onPointerEnter={atLimit ? previewHistory : undefined}

@@ -1,10 +1,12 @@
 import 'server-only';
 
 import { z } from 'zod';
+import { mapLimit } from '@/lib/async';
+import { runToolTriggers, type ToolTrace } from '@/lib/tools/triggers';
 import { chat, LLMError } from '@/lib/llm/client';
 import { normalizeRiskDraft, RiskDraftSchema } from '@/lib/llm/schema';
 import { findStatuteById, presearchStatutes } from '@/lib/rag/statutes';
-import type { ContractType, Dimension, RiskItem } from '@/lib/types';
+import type { ContractType, Dimension, RiskItem, StatuteSearchTrace } from '@/lib/types';
 import { pickDimensionStatutes } from './dimension-statutes';
 import { otherReviewDimension, reviewDimensionNames } from './plan-rules';
 import { REVIEW_LABOR_LAW_GUIDANCE, REVIEW_LEVEL_GUIDANCE } from './prompts';
@@ -107,9 +109,10 @@ async function getFindingRows(prompt: string, input: object, signal?: AbortSigna
 
 async function getStageRows<T extends { id: string }>(
   prompt: string, input: { phase: string; findings: readonly { id: string }[] }, schema: z.ZodType<T>, signal?: AbortSignal,
+  strict = false,
 ): Promise<Map<string, T | null>> {
-  const rows = await getFindingRows(prompt, input, signal).catch((error: unknown) => {
-    if (signal?.aborted || !(error instanceof LLMError)) throw error;
+  const rows = await getFindingRows(prompt, input, signal).catch((error) => {
+    if (signal?.aborted || !(error instanceof LLMError) || strict) throw error;
     return [];
   });
   const ids = new Set(input.findings.map(({ id }) => id));
@@ -169,13 +172,16 @@ function verifyEdits(
 }
 
 export async function expandReviewFindings({
-  fullText, contractType, dimensions, findings, signal,
+  fullText, contractType, dimensions, findings, signal, onSearch, onWarning, onTool,
 }: {
   fullText: string;
   contractType: ContractType;
   dimensions: readonly ReviewDimension[];
   findings: readonly IdentifiedFinding[];
   signal?: AbortSignal;
+  onSearch?: (trace: StatuteSearchTrace) => void;
+  onWarning?: (message: string) => void;
+  onTool?: (trace: ToolTrace, title: string) => void;
 }) {
   type StatuteMatch = NonNullable<ReturnType<typeof findStatuteById>>;
   const dimensionStatutes = dimensions.map(({ name, reason }) => {
@@ -193,19 +199,24 @@ export async function expandReviewFindings({
       return { name, reason, statuteIds: matches.map(({ id }) => id) };
     });
     const withContext = batch.map(({ id, quote, issue, quoteRange: { start, end }, missingContext }) => {
-      const matches = presearchStatutes(`${issue} ${quote}`, contractType, 4).filter(({ text }) => text !== '待人工核录');
+      const query = `${issue} ${quote}`;
+      const matches = presearchStatutes(query, contractType, 4).filter(({ text }) => text !== '待人工核录');
+      onSearch?.({ query: query.slice(0, 80), count: matches.length, retrievalCount: matches.length, presearch: true });
       for (const statute of matches) statuteCandidates.set(statute.id, statute);
       const before = fullText.slice(Math.max(0, start - 135), start);
       const after = fullText.slice(end, end + 135);
-      return { id, quote, issue, before, after, missingContext, statuteIds: matches.map((statute) => statute.id) };
+      return { id, quote, issue, before, after, missingContext, statuteIds: matches.map((statute) => statute.id), query };
     });
     const expansionInput = {
       phase: 'expand', contractType,
-      dimensions: reviewDimensions, findings: withContext,
+      dimensions: reviewDimensions,
+      // Keep the local search query out of the expansion prompt.
+      findings: withContext.map(({ query, ...context }) => context),
       statuteCandidates: [...statuteCandidates.values()].map(({ id, code, article, text }) => ({ id, code, article, text })),
     };
     const expansionPrompt = EXPANSION_PROMPT + tripartiteAuthoringRule(contractType, 'title、edit.replacement 和 edit.negotiationItems');
-    const expansions = await getStageRows(expansionPrompt, expansionInput, ExpansionSchema, signal);
+    const expansions = await getStageRows(expansionPrompt, expansionInput, ExpansionSchema, signal, true);
+    if (!batch.some(({ id }) => expansions.get(id))) throw new LLMError('未返回有效的归类结果。', 'parse');
     const proposed = batch.map((finding) => {
       const expansion = expansions.get(finding.id);
       return { finding, expansion, issue: finding.issue,
@@ -284,7 +295,27 @@ export async function expandReviewFindings({
       const keywords = findRequiredClauses(quote, contractType)
         .filter(({ dimensionName }) => dimensionName === dimension.name).map(({ keyword }) => keyword);
       const requiredKeyword = resolveRequiredKeyword({ title, quote, issue: finalIssue, requiredKeyword: undefined }, keywords);
+      const retrieval: RiskItem['retrieval'] = {
+        query: withContext[index]!.query.slice(0, 80),
+        selectedId: selectedStatute?.id ?? null,
+        candidates: [...new Set(eligibleStatuteIds)].flatMap((id) => {
+          const statute = statuteCandidates.get(id);
+          return statute ? [{ id, code: statute.code, article: statute.article, selected: id === selectedStatute?.id }] : [];
+        }),
+      };
+      const verification: RiskItem['verification'] = {
+        status: pending ? 'pending' : exaggerated ? 'unsupported' : useRevised ? 'supported' : check.status,
+        reason: exaggerated ? '引文未能支持完整结论。' : pending ? '逐句引文核验未完成。' : undefined,
+        missing: (useRevised ? revisedCheck : check)?.missing ?? [],
+        edit: acceptedEdit.status === 'ready' ? { ...acceptedEdit, problems }
+          : { status: acceptedEdit.status, advice: acceptedEdit.advice, problems },
+      };
+      const tools = runToolTriggers(quote + '\n' + finalIssue, contractType);
+      for (const trace of tools) onTool?.(trace, title);
       const draft = normalizeRiskDraft({
+        ...(tools.length && { tools }),
+        retrieval,
+        verification,
         dimensionId: dimension.id,
         level: exaggerated ? lowerRiskLevel[level] : level,
         exaggerated: exaggerated || undefined,
@@ -303,6 +334,17 @@ export async function expandReviewFindings({
 
   const batches = Array.from({ length: Math.ceil(findings.length / EXPANSION_BATCH_SIZE) }, (_, index) =>
     findings.slice(index * EXPANSION_BATCH_SIZE, (index + 1) * EXPANSION_BATCH_SIZE));
-  const risks = await Promise.all(batches.map(expandBatch));
+  let failedBatches = 0;
+  const risks = await mapLimit(batches, 3, async (batch, index) => {
+    try {
+      return await expandBatch(batch);
+    } catch (error) {
+      signal?.throwIfAborted();
+      failedBatches += 1;
+      if (failedBatches === batches.length && !onWarning) throw error;
+      onWarning?.(`第 ${index + 1} 批归类/试改未完成，已跳过；结论可能不完整。`);
+      return [];
+    }
+  }, signal);
   return risks.flat();
 }

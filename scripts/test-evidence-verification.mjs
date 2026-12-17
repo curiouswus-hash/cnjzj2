@@ -125,6 +125,16 @@ test('verifies primary and supplemental high risks in one legacy dimension call'
   assert.deepEqual(new Set(submitted.map(({ title }) => title)), new Set([supported.title, weak.title, rejected.title]));
   for (const { before, quote, after } of submitted) assert.ok(fullText.includes(before + quote + after));
 
+  const findings = events.filter(({ type }) => type === 'risk').map(({ data }) => data);
+  for (const risk of findings) {
+    assert.ok(risk.retrieval.query.length <= 80);
+    assert.ok(risk.retrieval.candidates.length <= 8);
+    assert.equal(risk.retrieval.selectedId, risk.statuteId);
+    if (risk.title === medium.title) assert.equal(risk.verification, undefined);
+    else assert.deepEqual(risk.verification, {
+      status: risk.title === weak.title ? 'weak' : 'supported', reason: responses.get(risk.title).reason,
+    });
+  }
   const emitted = events.filter(({ type }) => type === 'risk').map(({ data }) => [data.title, data.level]);
   assert.deepEqual(new Map(emitted), new Map([
     [supported.title, 'high'], [weak.title, 'medium'], [medium.title, 'medium'],
@@ -188,6 +198,11 @@ for (const failure of ['duplicate', 'network', ...prohibitedReasons.keys()]) {
       assert.equal(calls.filter(({ type }) => type === 'verify').length, 1);
       assert.equal(events.filter(({ type, warning }) => type === 'review-audit' && warning).length, 1);
       assert.equal(events.filter(({ type, data }) => type === 'risk' && data.level === 'high').length, 3);
+      for (const { type, data } of events) {
+        if (type === 'risk' && data.level === 'high') {
+          assert.deepEqual(data.verification, { status: 'pending', reason: '核验未完成' });
+        }
+      }
       assert.ok(!events.some(({ type, message }) => type === 'review-audit' && message.startsWith('复核未通过')));
       if (prohibitedReasons.has(failure)) {
         assert.ok(events.every(({ type, message }) => type !== 'review-audit' || !message.includes(prohibitedReasons.get(failure))));

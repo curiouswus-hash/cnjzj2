@@ -4,10 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, type DragEvent } from 'react';
 import RecentReviews from '@/components/upload/RecentReviews';
-import { useReviewStore } from '@/lib/store/review';
-import { createReviewId, rememberReviewFile } from '@/lib/store/review-document';
-
-const examples = ['三方协议', '实习协议', '租房合同'];
+import { openPdf } from './openPdf';
 
 export default function DropZone({ title }: { title: string }) {
   const router = useRouter();
@@ -17,7 +14,6 @@ export default function DropZone({ title }: { title: string }) {
   const [isDragging, setIsDragging] = useState(false);
   const [isReading, setIsReading] = useState(false);
   const [error, setError] = useState('');
-  const [showExampleNotice, setShowExampleNotice] = useState(false);
 
   async function readFile(file: File | undefined) {
     if (!file || reading.current) return;
@@ -31,11 +27,7 @@ export default function DropZone({ title }: { title: string }) {
     setError('');
 
     try {
-      const uploadedFile = { fileName: file.name, fileBuffer: await file.arrayBuffer() };
-      const id = createReviewId();
-      rememberReviewFile(id);
-      useReviewStore.getState().setFile(id, uploadedFile);
-      router.push(`/review?id=${id}`);
+      router.push(await openPdf(file));
     } catch {
       reading.current = false;
       setIsReading(false);
@@ -74,12 +66,13 @@ export default function DropZone({ title }: { title: string }) {
 
   return (
     <section
+      id="upload"
       aria-labelledby="upload-title"
-      className="mx-auto grid w-full max-w-[640px] flex-1 grid-rows-[1fr_auto_1fr] py-8"
+      className="scroll-mt-6 text-center"
     >
-      <h1 id="upload-title" className="self-end pb-5 text-center text-heading-lg font-semibold text-primary-dark">
+      <h2 id="upload-title" className="mb-5 text-[26px] font-bold tracking-tight mobile:text-[23px]">
         {title}
-      </h1>
+      </h2>
 
       <button
         type="button"
@@ -92,18 +85,22 @@ export default function DropZone({ title }: { title: string }) {
         onDragLeave={handleDragLeave}
         onDragOver={(event) => event.preventDefault()}
         onDrop={handleDrop}
-        className={`group flex w-full flex-col items-center gap-3 rounded-surface border-2 border-dashed px-5 py-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary disabled:cursor-wait ${
-          isDragging ? 'border-primary bg-primary-light' : 'border-border bg-surface hover:border-primary'
+        className={`group flex w-full items-center justify-center gap-5 rounded-[18px] border-2 border-dashed px-5 py-9 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary disabled:cursor-wait mobile:flex-col mobile:gap-3 mobile:py-6 ${
+          isDragging ? 'border-primary bg-primary-light' : 'border-primary/30 bg-primary-light/35 hover:border-primary hover:bg-primary-light/60'
         }`}
       >
-        <span id="upload-action" className="rounded-control bg-primary px-5 py-2.5 font-semibold text-surface group-hover:bg-primary-dark">
+        <svg aria-hidden="true" viewBox="0 0 48 48" className="size-12 text-primary" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M11 8a4 4 0 0 1 4-4h14l10 10v26a4 4 0 0 1-4 4H15a4 4 0 0 1-4-4Z" fill="white" />
+          <path d="M29 4v10h10M25 35V20m-6 6 6-6 6 6" />
+        </svg>
+        <span id="upload-action" className="inline-flex min-h-11 items-center rounded-control bg-primary px-6 font-semibold text-surface group-hover:bg-primary-dark">
           {isReading ? '正在读取…' : '选择 PDF 文件'}
         </span>
-        <span id="upload-instructions" className="text-risk-info">也可以将 PDF 拖到这里</span>
+        <span id="upload-instructions" className="hidden text-risk-info [@media(min-width:901px)_and_(hover:hover)]:inline">也可以将 PDF 拖到这里</span>
       </button>
 
-      <div className="pt-3 text-center">
-        <p id="upload-privacy" className="mb-4 text-auxiliary text-risk-info">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-4 mobile:flex-col-reverse">
+        <p id="upload-privacy" className="text-left text-auxiliary leading-6 text-risk-info mobile:text-center">
           PDF 文件在你的浏览器内解析，原始 PDF 不会上传。<br />
           审查时，合同文字内容会发送至大模型服务进行分析。本站服务器不留存合同内容。
         </p>
@@ -122,29 +119,16 @@ export default function DropZone({ title }: { title: string }) {
           href="/capture"
           aria-disabled={isReading || undefined}
           onClick={(event) => { if (reading.current) event.preventDefault(); }}
-          className="inline-flex min-h-11 items-center rounded-control px-3 py-2 font-medium text-primary-dark hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary aria-disabled:opacity-50"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-control border border-primary/60 bg-surface px-4 py-2 font-semibold text-primary-dark hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary aria-disabled:opacity-50 mobile:w-full"
         >
-          纸质合同？<span className="underline underline-offset-4">拍张照</span>
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+            <path d="M3 7h4l2-3h6l2 3h4v13H3Z" /><circle cx="12" cy="13" r="4" />
+          </svg>
+          纸质合同？拍张照
         </Link>
-        {error && <p role="alert" className="mb-2 text-risk-high">{error}</p>}
-        <ul aria-label="示例合同" className="mt-6 flex flex-wrap justify-center gap-2">
-          {examples.map((example) => (
-            <li key={example}>
-              <button
-                type="button"
-                className="rounded-control border border-border bg-surface px-3 py-2 text-auxiliary font-medium text-primary-dark hover:border-primary hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                onClick={() => setShowExampleNotice(true)}
-              >
-                {example}
-              </button>
-            </li>
-          ))}
-        </ul>
-        <p role="status" className="mt-2 text-auxiliary text-risk-info">
-          {showExampleNotice ? '示例文件待接入' : ''}
-        </p>
-        <RecentReviews />
       </div>
+      {error && <p role="alert" className="mt-3 text-risk-high">{error}</p>}
+      <RecentReviews />
     </section>
   );
 }

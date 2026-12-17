@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mapLimit } from '@/lib/async';
 import type { ContractType, Dimension, RiskItem, Statute, StatuteSearchTrace } from '@/lib/types';
 import { chat, chatStream, chatWithTools, LLMError, type ChatMessage } from '@/lib/llm/client';
 import type { ReviewAuditEvent, StreamEvent } from '@/lib/llm/ndjson';
@@ -14,6 +15,7 @@ import { splitReviewBatches } from './review-batches';
 import { compareRiskOrder, compareRiskPriority, summarizeRisks } from './risk-summary';
 import { reviewLocalConsistency, streamContractSelfCheck } from './selfcheck';
 import { parseStatuteSearchArgs, runTool, tools } from './tools';
+import { runToolTriggers } from '@/lib/tools/triggers';
 import { discoverReviewFindings, expandReviewFindings, type DiscoveredFinding } from './two-stage-review';
 import { buildDiscoveryQuoteSource } from './two-stage-quote';
 
@@ -205,7 +207,7 @@ function prepareReview({ fullText, contractType, dimension, requiredKeyword }: R
   }
 
   async function searchWithTool(name: string, query: string) {
-    const content = await runTool(name, { query, contractType });
+    const content = await runTool(name, { query }, contractType);
     const { statutes: matches } = JSON.parse(content) as { statutes: (Statute & { id: string })[] };
     const applicable = matches.filter(isApplicable);
     for (const { id, ...statute } of applicable) statutes.set(id, statute);
@@ -226,7 +228,17 @@ function prepareReview({ fullText, contractType, dimension, requiredKeyword }: R
     return isReportableFinding(dimension, risk);
   }
 
-  return { messagesFor, statutes, presearchTrace, searchWithTool, validateEvidence, isReportable, requiredKeywords };
+  function retrievalFor(statuteId: string | null) {
+    return {
+      query: query.slice(0, 80),
+      selectedId: statuteId ?? null,
+      candidates: [...statutes.entries()].slice(0, 8).map(([id, { code, article }]) => ({
+        id, code, article, selected: id === statuteId,
+      })),
+    };
+  }
+
+  return { messagesFor, statutes, retrievalFor, presearchTrace, searchWithTool, validateEvidence, isReportable, requiredKeywords };
 }
 
 function limitOrdinaryRisks(risks: ReviewedDraft[], limit = 2): ReviewedDraft[] {
@@ -252,12 +264,13 @@ function finishReview(raw: string, { validateEvidence, isReportable, requiredKey
 type SearchEvent = Extract<StreamEvent, { type: 'statute-search' }>;
 type ReviewedEvent = Extract<StreamEvent, { type: 'reviewed' }>;
 type ReviewProgressEvent = SearchEvent | ReviewAuditEvent;
-type ReviewedFinding = ReviewedDraft & { statute: Statute | null };
+type ReviewedFinding = ReviewedDraft & Pick<RiskItem, 'statute' | 'retrieval' | 'verification' | 'tools'>;
 type FindingEvent = { type: 'risk'; data: ReviewedFinding };
 
 async function* reviewWithTools(
   review: ReturnType<typeof prepareReview>,
-): AsyncGenerator<SearchEvent, ReturnType<typeof finishReview> | undefined> {
+  contractType: ContractType,
+): AsyncGenerator<ReviewProgressEvent, ReturnType<typeof finishReview> | undefined> {
   try {
     const initialMessages = review.messagesFor(TOOL_REVIEWER_PROMPT);
     const response = await chatWithTools(initialMessages, tools, { json: true });
@@ -269,16 +282,24 @@ async function* reviewWithTools(
     let content: string;
     try {
       if (call.type !== 'function') throw new Error('不支持的工具类型');
-      const { query } = parseStatuteSearchArgs(JSON.parse(call.function.arguments));
-      trace.query = query;
-      const result = await review.searchWithTool(name, query);
-      content = result.content;
-      trace.count = result.count;
+      const args: unknown = JSON.parse(call.function.arguments);
+      if (name === 'searchStatutes') {
+        const { query } = parseStatuteSearchArgs(args);
+        trace.query = query;
+        const result = await review.searchWithTool(name, query);
+        content = result.content;
+        trace.count = result.count;
+        yield { type: 'statute-search', ...trace };
+      } else {
+        content = await runTool(name, args, contractType);
+        const prefix = JSON.parse(content).referenceOnly ? '【仅参照】' : '';
+        yield { type: 'review-audit', message: `调用工具 ${name}：${prefix}已向模型返回计算参考。` };
+      }
     } catch {
-      yield { type: 'statute-search', ...trace, failed: true };
+      if (name === 'searchStatutes') yield { type: 'statute-search', ...trace, failed: true };
+      else yield { type: 'review-audit', message: '计算工具调用失败，继续常规审查。', warning: true };
       return;
     }
-    yield { type: 'statute-search', ...trace };
 
     const messages: ChatMessage[] = [
       ...initialMessages,
@@ -313,12 +334,14 @@ function firstRiskObject(text: string): string | undefined {
   }
 }
 
-async function* reviewAttempt(params: ReviewInput, streamFallback: boolean): AsyncIterable<FindingEvent | ReviewedEvent | SearchEvent> {
+async function* reviewAttempt(params: ReviewInput, streamFallback: boolean): AsyncIterable<FindingEvent | ReviewedEvent | ReviewProgressEvent> {
   const review = prepareReview(params);
   const { statutes, validateEvidence, isReportable } = review;
-  const withStatute = (risk: ReviewedDraft) => ({ ...risk, statute: statutes.get(risk.statuteId ?? '') ?? null });
+  const withStatute = (risk: ReviewedDraft) => ({
+    ...risk, statute: statutes.get(risk.statuteId ?? '') ?? null, retrieval: review.retrievalFor(risk.statuteId),
+  });
   yield { type: 'statute-search', ...review.presearchTrace };
-  const toolResult = yield* reviewWithTools(review);
+  const toolResult = yield* reviewWithTools(review, params.contractType);
   if (toolResult || !streamFallback) {
     const result = toolResult ?? finishReview(await chat(review.messagesFor(REVIEWER_PROMPT), { json: true }), review);
     for (const risk of await Promise.all(result.risks.map(ensureIssueFormat))) {
@@ -383,7 +406,13 @@ async function* reviewDimension(
     type: 'review-audit', dimensionId: dimension.id, message, warning,
   });
 
-  async function* run(requiredKeyword?: string): AsyncGenerator<FindingEvent | SearchEvent> {
+  function* attachTools(finding: ReviewedFinding) {
+    const traces = runToolTriggers(finding.quote + '\n' + finding.issue, contractType);
+    if (traces.length) finding.tools = traces;
+    for (const trace of traces) yield audit(`调用工具 ${trace.name}：${trace.summary}`);
+  }
+
+  async function* run(requiredKeyword?: string): AsyncGenerator<FindingEvent | ReviewProgressEvent> {
     signal?.throwIfAborted();
     try {
       for await (const event of reviewAttempt({ ...params, requiredKeyword }, streamFindings)) {
@@ -393,7 +422,10 @@ async function* reviewDimension(
           for (const keyword of event.checkedKeywords) checkedKeywords.add(keyword);
         } else if (event.type === 'risk') {
           candidates.push(event.data);
-          if (streamFindings && event.data.level !== 'high') yield event;
+          if (streamFindings && event.data.level !== 'high') {
+            yield* attachTools(event.data);
+            yield event;
+          }
         } else {
           yield event;
         }
@@ -437,10 +469,17 @@ async function* reviewDimension(
       continue;
     }
 
-    const result = verdict?.verdict === 'weak' ? { ...finding, level: 'medium' as const } : finding;
+    const result: ReviewedFinding = finding.level !== 'high' ? finding : {
+      ...finding,
+      level: verdict?.verdict === 'weak' ? 'medium' : 'high',
+      verification: verdict
+        ? { status: verdict.verdict === 'weak' ? 'weak' : 'supported', reason: verdict.reason }
+        : { status: 'pending', reason: '核验未完成' },
+    };
     if (verdict?.verdict === 'weak') {
       yield audit(`${label}复核后降为提示。${verdict.reason}`);
     }
+    if (!streamFindings || finding.level === 'high') yield* attachTools(result);
     findings.push(result);
     if (streamFindings && finding.level === 'high') yield { type: 'risk', data: result };
   }
@@ -520,28 +559,56 @@ export async function reviewContractByDimension(
   };
 }
 
-export async function reviewContract(params: ContractReviewInput, onProgress?: (event: ReviewAuditEvent) => void, signal?: AbortSignal) {
+export async function reviewContract(params: ContractReviewInput, onProgress?: (event: ReviewProgressEvent) => void, signal?: AbortSignal) {
   const { fullText, contractType, dimensions, pageStarts } = params;
   signal?.throwIfAborted();
   const batches = splitReviewBatches(fullText, pageStarts);
   const source = buildDiscoveryQuoteSource(fullText);
   onProgress?.({ type: 'review-audit', message: `开始自由发现，分 ${batches.length} 批查找有原文依据的问题` });
-  const discovery = new AbortController();
-  const discoverySignal = signal ? AbortSignal.any([signal, discovery.signal]) : discovery.signal;
-  const groups = await Promise.all(batches.map(({ text, offset }) =>
-    discoverReviewFindings(text, contractType, source, { start: offset, end: offset + text.length }, discoverySignal),
-  )).catch((error: unknown) => {
-    discovery.abort();
-    throw error;
-  });
-  signal?.throwIfAborted();
+  let incomplete = false;
+  function warn(message: string) {
+    incomplete = true;
+    onProgress?.({ type: 'review-audit', message, warning: true });
+  }
+  let failedBatches = 0;
+  let firstError: unknown;
+  const groups = await mapLimit(batches, 3, async ({ text, offset }, index) => {
+    try {
+      return await discoverReviewFindings(text, contractType, source, { start: offset, end: offset + text.length }, signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (failedBatches === 0) firstError = error;
+      failedBatches += 1;
+      warn(`第 ${index + 1} 批自由发现未完成，已跳过；结论可能不完整。`);
+      return [];
+    }
+  }, signal);
+  if (failedBatches > 0 && failedBatches === batches.length) throw firstError;
   const findings = mergeDiscoveredFindings(groups);
   onProgress?.({ type: 'review-audit', message: `发现 ${findings.length} 条有原文依据的问题，开始归类与展开` });
-  const risks = await expandReviewFindings({ fullText, contractType, dimensions, findings, signal });
+  const risks = await expandReviewFindings({
+    fullText, contractType, dimensions, findings, signal,
+    onSearch: (trace) => onProgress?.({ type: 'statute-search', ...trace }),
+    onWarning: warn,
+    onTool: (trace) => onProgress?.({ type: 'review-audit', message: `调用工具 ${trace.name}：${trace.summary}` }),
+  });
+  onProgress?.({ type: 'review-audit', message: '归类与试改完成，开始条款自检' });
+  const selfCheckRisks = [];
+  for await (const event of streamContractSelfCheck(fullText, signal)) {
+    if (event.type === 'risk') selfCheckRisks.push(event.data);
+    if (event.type === 'review-audit') onProgress?.(event);
+  }
   signal?.throwIfAborted();
+  // 不同问题可能共用一段引文和同一个待核对占位标题。
+  const allRisks = summarizeRisks([...risks, ...selfCheckRisks].sort(compareRiskOrder),
+    (risk) => risk.title === '合同约定待核对' ? risk.issue : risk.title);
+  onProgress?.({ type: 'review-audit', message: `审查完成，共 ${allRisks.length} 条结论（已合并重复）` });
   return {
-    risks: [...risks, ...reviewLocalConsistency(fullText)].sort(compareRiskOrder),
+    risks: allRisks,
     checkedDimensions: [...dimensions, otherReviewDimension, selfCheckDimension]
-      .map(({ id }) => ({ dimensionId: id, checkedKeywords: [] })),
+      .map(({ id }) => ({
+        dimensionId: id, checkedKeywords: [],
+        ...(incomplete && id === otherReviewDimension.id ? { error: '部分批次未完成，结论可能不完整。' } : {}),
+      })),
   };
 }

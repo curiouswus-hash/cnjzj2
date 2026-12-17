@@ -5,6 +5,7 @@ import { otherReviewDimension, selfCheckDimension } from '@/lib/agent/plan-rules
 import { compareRiskOrder } from '@/lib/agent/risk-summary';
 import { getReviewDecision } from '@/lib/challenge';
 import type { ReviewDimension, RiskItem } from '@/lib/types';
+import DecisionCard from './DecisionCard';
 import PlanTree from './PlanTree';
 import RiskCard from './RiskCard';
 
@@ -28,14 +29,16 @@ type Props = {
   auditExpanded: boolean;
   mobileLayout: boolean;
   afterFindings?: ReactNode;
+  onExport?: () => void;
   onLocate: (risk: RiskItem) => void;
+  negotiationRequestId?: string | null;
+  onNegotiate?: (risk: RiskItem) => void;
+  onNegotiationOpened?: () => void;
   onChallenge: (risk: RiskItem, reason: string) => Promise<void>;
 };
 
-function compareQuotePosition({ quoteRange: first }: RiskItem, { quoteRange: second }: RiskItem): number {
-  if (first === null) return second === null ? 0 : 1;
-  if (second === null) return -1;
-  return first.start - second.start;
+function isCurrentHighRisk(risk: RiskItem) {
+  return risk.level === 'high' && getReviewDecision(risk) !== 'retract';
 }
 
 function groupFindings(dimensions: ReviewDimension[], risks: RiskItem[]) {
@@ -50,33 +53,39 @@ function groupFindings(dimensions: ReviewDimension[], risks: RiskItem[]) {
   for (const { id, name } of dimensions) {
     const items = byDimension.get(id);
     if (id === otherReviewDimension.id || !items) continue;
-    groups.push({ id, name, items: items.sort(compareQuotePosition) });
+    groups.push({ id, name, items: items.sort(compareRiskOrder) });
     byDimension.delete(id);
   }
 
-  const otherItems = [...byDimension.values()].flat().sort(compareQuotePosition);
+  const otherItems = [...byDimension.values()].flat().sort(compareRiskOrder);
   if (otherItems.length) groups.push({ ...otherReviewDimension, items: otherItems });
-  return groups;
+  return groups.sort((a, b) => Number(b.items.some(isCurrentHighRisk)) - Number(a.items.some(isCurrentHighRisk)));
 }
 
 const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
-  { dimensions, risks, activeId, auditExpanded, mobileLayout, afterFindings, onLocate, onChallenge },
+  { dimensions, risks, activeId, auditExpanded, mobileLayout, afterFindings, onLocate, onChallenge,
+    negotiationRequestId, onNegotiate, onNegotiationOpened, onExport },
   ref,
 ) {
   const listRef = useRef<HTMLDivElement>(null);
+  const [highOnly, setHighOnly] = useState(false);
   const [activeGroupId, setActiveGroupId] = useState<string>();
   const [target, setTarget] = useState<JumpTarget | null>(null);
   const [highlighted, setHighlighted] = useState<JumpTarget | null>(null);
   const dimensionsById = new Map(dimensions.map((dimension) => [dimension.id, dimension]));
-  const groups = useMemo(() => groupFindings(dimensions, risks), [dimensions, risks]);
+  const complete = dimensions.length > 0 && dimensions.every(({ status }) => status === 'done');
+  const highRisks = useMemo(() => risks.filter(isCurrentHighRisk), [risks]);
+  const displayGroups = useMemo(() => groupFindings(dimensions, highOnly ? highRisks : risks),
+    [dimensions, highOnly, highRisks, risks]);
   const dimensionsWithFindings = new Set(risks.map(({ dimensionId }) => dimensionId));
   const uncertainRisks = risks
     .filter(({ level, confidence, quoteRange }) => level !== 'high' && confidence === 'low' && quoteRange === null)
     .sort(compareRiskOrder);
-  const lastGroup = groups.at(-1);
+  const lastGroup = displayGroups.at(-1);
   const usesClassification = dimensionsById.has(otherReviewDimension.id);
 
   function showRisk(risk: RiskItem, source: JumpTarget['source']) {
+    if (!isCurrentHighRisk(risk)) setHighOnly(false);
     setHighlighted(null);
     setTarget({ elementId: `risk-${risk.id}`, source });
   }
@@ -101,7 +110,7 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
 
   useLayoutEffect(() => {
     const root = listRef.current;
-    if (!root || groups.length === 0) return;
+    if (!root || displayGroups.length === 0) return;
 
     const sections = Array.from(root.querySelectorAll<HTMLElement>('section[data-dim-id]'));
     let frame: number | undefined;
@@ -131,7 +140,7 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
       root.removeEventListener('scroll', scheduleUpdate);
       if (frame !== undefined) window.cancelAnimationFrame(frame);
     };
-  }, [groups, mobileLayout]);
+  }, [displayGroups, mobileLayout]);
 
   useLayoutEffect(() => {
     if (!target) return;
@@ -182,6 +191,8 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
                   dimensionName={dimensionsById.get(risk.dimensionId)?.name}
                   mobileLayout={mobileLayout}
                   active={activeId === risk.id}
+                  autoOpenNegotiation={negotiationRequestId === risk.id}
+                  onNegotiationOpened={onNegotiationOpened}
                   onLocate={() => onLocate(risk)}
                   onChallenge={(reason) => onChallenge(risk, reason)}
                 />
@@ -200,7 +211,7 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
   const followup = (
     <div className={lastGroup ? 'mt-3' : undefined}>
       {!lastGroup && <h3 className="px-4 pb-2 text-body font-medium text-primary-dark">审查计划</h3>}
-      {uncertainRisks.length > 0 && (
+      {!highOnly && uncertainRisks.length > 0 && (
         <details className="mx-3 mb-3 rounded-control border border-border bg-quote px-3 text-risk-info">
           <summary className="min-h-11 cursor-pointer rounded-control py-3 text-auxiliary font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink3">
             {uncertaintyHeading} · {uncertainRisks.length} 条
@@ -256,9 +267,49 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
 
   return (
     <>
-      {lastGroup && <PlanTree groups={groups} activeId={activeGroupId} onNavigate={navigateToGroup} />}
+      {(risks.length > 0 || complete) && (
+        <div role="group" aria-label="筛选审查结论" className="flex shrink-0 gap-1 px-3 pb-1 mobile:pt-1">
+          {[false, true].map((onlyHigh) => (
+            <button
+              key={String(onlyHigh)}
+              type="button"
+              aria-pressed={highOnly === onlyHigh}
+              aria-controls="review-findings"
+              onClick={() => {
+                setHighOnly(onlyHigh);
+                listRef.current?.scrollTo({ top: 0 });
+              }}
+              className="rounded-control px-3 py-1.5 text-auxiliary font-semibold tabular-nums text-risk-info hover:bg-page aria-pressed:bg-primary-light aria-pressed:text-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary mobile:min-h-10"
+            >
+              {onlyHigh ? `只看高危 ${highRisks.length}` : `全部 ${risks.length}`}
+            </button>
+          ))}
+        </div>
+      )}
+      {lastGroup && <PlanTree groups={displayGroups} activeId={activeGroupId} onNavigate={navigateToGroup} />}
       <div id="review-findings" ref={listRef} aria-live="polite" className={`min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] mobile:pb-3 ${auditExpanded ? 'pb-[200px]' : 'pb-[44px]'}`}>
-        {groups.map((group, index) => {
+        {(complete || onExport) && (
+          <DecisionCard
+            risks={risks}
+            onExport={onExport}
+            onLocate={onLocate}
+            onNegotiate={onNegotiate ?? ((risk) => showRisk(risk, 'audit'))}
+            onShowAll={() => {
+              setHighOnly(false);
+              requestAnimationFrame(() => {
+                listRef.current?.querySelector('section[data-dim-id]')?.scrollIntoView({ block: 'start' });
+              });
+            }}
+            onShowHigh={() => {
+              setHighOnly(true);
+              listRef.current?.scrollTo({ top: 0 });
+            }}
+          />
+        )}
+        {highOnly && !lastGroup && (
+          <p role="status" className="px-4 py-3 text-body text-risk-info">本次审查没有高危结论。</p>
+        )}
+        {displayGroups.map((group, index) => {
           const isLast = group === lastGroup;
           // Leave enough room to align a short final group at the top.
           return (

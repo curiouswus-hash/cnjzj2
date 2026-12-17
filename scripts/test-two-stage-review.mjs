@@ -52,6 +52,9 @@ mock.method(globalThis, 'fetch', async (_url, { body }) => {
     return Response.json({ choices: [{ message: { content: JSON.stringify({ risks, checkedKeywords: [] }) } }] });
   }
   assert.equal(tools, undefined);
+  if (Object.hasOwn(input, 'knownConflicts')) {
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ conflicts: [] }) } }] });
+  }
   let findings;
   if (Object.hasOwn(input, 'contractText')) {
     discoveryPrompt = messages[0].content;
@@ -178,6 +181,13 @@ test('passes quote and issue to expansion before classifying title and level', a
   ]);
   assert.deepEqual(risks.map(({ title }) => title), ['租金可随时提高', '押金退还期限不明', furniture.issue]);
   assert.equal(risks[0].quote, rent.quote);
+  const { query, candidates, selectedId } = risks[0].retrieval;
+  assert.equal(query, `${rent.issue} ${rent.quote}`);
+  assert.equal(selectedId, null);
+  assert.ok(candidates.length > 0);
+  assert.equal(new Set(candidates.map(({ id }) => id)).size, candidates.length);
+  assert.ok(candidates.every(({ code, article, selected }) => code && article && !selected));
+  assert.equal(risks[0].verification.status, 'supported');
   assert.equal(risks[0].issue, `${rent.issue}。`);
   assert.equal(events.filter(({ type }) => type === 'reviewed').length, 9);
 });
@@ -549,6 +559,23 @@ test('replays the ten former live findings against the PDF and rechecks each cor
   }
 });
 
+test('keeps the entire batch pending when the verification request fails', async () => {
+  const quotes = ['甲方有权随时提高每月租金。', '乙方续租时应当提交书面申请。'];
+  discovery = () => quotes.map((quote) => ({ quote, issue: quote }));
+  expansion = ({ findings }) => findings.map(({ id }) => ({ id, title: '租赁条件核验', level: 'high' }));
+  verification = () => { throw new TypeError('模拟核验请求连接失败'); };
+
+  const { events, risks } = await run(['房屋租赁合同', ...quotes].join('\n'), { mode: 'deep' });
+  assert.equal(phaseCalls('verify').length, 1);
+  assert.ok(!events.some((event) => event.warning || event.error));
+  assert.deepEqual(risks.map(({ quote }) => quote), quotes);
+  for (const risk of risks) {
+    assert.equal(risk.issue, `${risk.quote}待核对：逐句引文核验未完成。`);
+    assert.equal(risk.level, 'high');
+    assert.equal(risk.confidence, 'low');
+  }
+});
+
 test('marks missing, duplicate and out-of-quote checks pending and requires a fresh check after rewrite', async () => {
   const findings = [
     { quote: '甲方有权随时提高每月租金。', issue: '甲方有权随时提高每月租金。' },
@@ -578,6 +605,8 @@ test('marks missing, duplicate and out-of-quote checks pending and requires a fr
     assert.equal(risk.confidence, 'low');
     assert.equal(risk.exaggerated, undefined);
     assert.match(risk.issue, /待核对：逐句引文核验未完成/u);
+    assert.equal(risk.verification.status, 'pending');
+    assert.ok(risk.verification.missing.length > 0);
   }
   assert.equal(risks[3].level, 'medium');
   assert.equal(risks[3].exaggerated, true);
@@ -602,6 +631,7 @@ test('repairs a clipped insertion with a complete replacement and verifies the t
   const [{ before, after }] = phaseCalls('recheckEdit')[0].findings;
   assert.ok(before.includes(quote));
   assert.ok(after.includes(replacement));
+  assert.deepEqual(risks[0].verification.edit, { status: 'ready', before, after, advice: risks[0].advice, problems: [] });
   assert.doesNotMatch(after, /损坏或丢失的因乙方过错造成的/u);
   assert.equal(risks[0].advice, `将「${quote}」替换为「${replacement}」。`);
 });

@@ -122,22 +122,29 @@ for (const [marker, alternative] of Object.entries(alternativeMarkers)) {
   });
 }
 
-for (const length of [59, 60, 200, 201]) {
+for (const length of [59, 60, 200, 201, 230, 260, 261]) {
   test(`validates the inclusive length range with a ${length}-character draft`, async () => {
     const { request } = serviceDraft;
     const alternative = alternativeMarkers.删除本条;
     const remaining = length - request.length - alternative.length;
-    const basis = '双方应提前明确赔偿责任和费用范围以免签署后发生金额与承担方式上的争议'.repeat(7).slice(0, remaining);
+    const basis = '双方应提前明确赔偿责任和费用范围以免签署后发生金额与承担方式上的争议'.repeat(8).slice(0, remaining);
     const draft = { request, basis: `${basis.slice(0, 6)}  ${basis.slice(6)}`, alternative };
     assert.equal(Array.from(formatDraft(draft).replace(/\s/gu, '')).length, length);
 
-    if (length === 59 || length === 201) {
-      assert.deepEqual(await negotiate(servicePeriod, [draft, draft]), {
-        script: formatDraft(draft), incomplete: true,
-      });
+    if (length === 59 || length === 261) {
+      assert.deepEqual(await negotiate(servicePeriod, [draft, draft, draft]), { script: formatDraft(draft) });
+      assert.match(modelCalls[1].messages.at(-1).content, /60–260 字/u);
     } else {
       assert.deepEqual(await negotiate(servicePeriod, [draft]), { script: formatDraft(draft) });
     }
+  });
+}
+
+for (const prefix of ['能否改为', '建议改为 ', '可以调整为', '宜约定为']) {
+  test(`normalizes ${prefix}删除 before checking the proposed change`, async () => {
+    const draft = { ...penaltyDraft, alternative: `${prefix}删除第3条中固定收取五万元违约金的约定？` };
+    const data = await negotiate(fixedPenalty, [draft]);
+    assert.deepEqual(data, { script: formatDraft({ ...draft, alternative: '建议删除第3条中固定收取五万元违约金的约定。' }) });
   });
 }
 
@@ -159,27 +166,45 @@ test('regenerates after a vague legal reference and accepts a contract-grounded 
   });
 });
 
-test('returns the second draft with an incomplete flag when both drafts fail validation', async () => {
+test('keeps a complete short message when three attempts miss the style requirements', async () => {
   const shortDraft = { request: '我有个疑问。', basis: '金额不明确。', alternative: '删除本条。' };
-  assert.deepEqual(await negotiate(servicePeriod, [missingAlternative, shortDraft]), {
-    script: formatDraft(shortDraft), incomplete: true,
+  assert.deepEqual(await negotiate(servicePeriod, [missingAlternative, shortDraft, shortDraft]), {
+    script: formatDraft(shortDraft),
   });
 });
 
-test('returns usable paragraphs from an incomplete second JSON response', async () => {
+test('accepts a third draft that supplies the missing alternative', async () => {
+  assert.deepEqual(await negotiate(servicePeriod, [missingAlternative, missingAlternative, serviceDraft]), {
+    script: formatDraft(serviceDraft),
+  });
+});
+
+test('keeps a complete message if later rewrites omit the proposal', async () => {
+  const draft = { ...serviceDraft, request: '我想确认第六条的赔偿范围。' };
+  assert.deepEqual(await negotiate(servicePeriod, [draft, missingAlternative, { request: draft.request }]), {
+    script: formatDraft(draft),
+  });
+});
+
+test('flags a missing first person even when all three paragraphs are present', async () => {
+  const draft = { ...serviceDraft, request: '想和您确认第六条涉及的费用范围。', basis: '赔偿的金额由单位单方确定，签约时无法预估具体数额。' };
+  assert.deepEqual(await negotiate(servicePeriod, [draft, draft, draft]), { script: formatDraft(draft), incomplete: true });
+});
+
+test('returns usable paragraphs from an incomplete final JSON response', async () => {
   const { basis, alternative } = serviceDraft;
-  assert.deepEqual(await negotiate(servicePeriod, [missingAlternative, { basis, alternative }]), {
+  assert.deepEqual(await negotiate(servicePeriod, [missingAlternative, { basis, alternative }, { basis, alternative }]), {
     script: `${basis}\n\n${alternative}`, incomplete: true,
   });
 });
 
-test('returns a malformed second response with an incomplete flag', async () => {
+test('returns a malformed final response with an incomplete flag', async () => {
   const raw = '这条的招聘费用由单位单方确定，我签字前想先确认金额和上限。';
-  assert.deepEqual(await negotiate(servicePeriod, ['无法解析的第一版。', raw]), { script: raw, incomplete: true });
+  assert.deepEqual(await negotiate(servicePeriod, ['无法解析的第一版。', raw, raw]), { script: raw, incomplete: true });
 });
 
 test('preserves the first draft when the retry provides no text', async () => {
-  assert.deepEqual(await negotiate(servicePeriod, [missingAlternative, '']), {
+  assert.deepEqual(await negotiate(servicePeriod, [missingAlternative, '', '']), {
     script: formatDraft(missingAlternative), incomplete: true,
   });
 });

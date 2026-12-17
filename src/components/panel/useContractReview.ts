@@ -9,14 +9,19 @@ import { ChallengeResponseSchema, normalizeRiskDraft, RiskDraftSchema, RiskItemS
 import { getPhotoLocation } from '@/lib/ocr/locate';
 import { locateQuote } from '@/lib/pdf/locate';
 import { reviewPageStarts } from '@/lib/pdf/quote-match';
+import { applyMapping, followUpMapping, maskDeep, maskText, redactionCounts, restoreDeep, restoreText, totalRedactions, type RedactionMapping } from '@/lib/privacy/redact';
+import { getRedaction, peekRedaction } from '@/lib/privacy/session';
 import { emptyReview, useReviewStore } from '@/lib/store/review';
 import { writeReviewSnapshot } from '@/lib/store/review-cache';
-import type { AuditEntry, DocIndex, ReviewDimension, ReviewFile, ReviewPlan, ReviewPlanWithProgress, RiskItem, StatuteSearchTrace } from '@/lib/types';
+import type { AuditEntry, DocIndex, ReviewDimension, ReviewFile, ReviewMode, ReviewPlan, ReviewPlanWithProgress, RiskItem, StatuteSearchTrace } from '@/lib/types';
 
 const emptyDimensions: ReviewDimension[] = [];
 const BatchRiskSchema = RiskDraftSchema.extend({
+  tools: RiskItemSchema.shape.tools,
   dimensionId: RiskItemSchema.shape.dimensionId,
   exaggerated: RiskItemSchema.shape.exaggerated,
+  verification: RiskItemSchema.shape.verification,
+  retrieval: RiskItemSchema.shape.retrieval,
   quoteRange: RiskItemSchema.shape.quoteRange.optional(),
   statute: RiskItemSchema.shape.statute.optional(),
 });
@@ -24,7 +29,11 @@ const BatchRiskSchema = RiskDraftSchema.extend({
 type AuditScope = Pick<AuditEntry, 'dimensionId' | 'riskId'>;
 
 function recordAudit(type: AuditEntry['type'], message: string, scope?: AuditScope) {
-  useReviewStore.getState().pushAudit({ at: Date.now(), type, message, ...scope });
+  const { reviewId, pushAudit } = useReviewStore.getState();
+  const mapping = reviewId ? peekRedaction(reviewId)?.mapping : undefined;
+  // Audit entries are persisted. Even with the shield off, don't log identified values.
+  const safe = maskText(mapping ? applyMapping(message, mapping) : message).masked;
+  pushAudit({ at: Date.now(), type, message: safe, ...scope });
 }
 
 function recordStatuteSearch({ query, count, ruleCount = 0, retrievalCount = count, toolName, presearch, fallback, failed }: StatuteSearchTrace, scope: AuditScope) {
@@ -48,7 +57,7 @@ function postJson(url: string, body: object, signal: AbortSignal, accept = 'appl
   });
 }
 
-async function readChallengeResponse(response: Response, cancelled: () => boolean, scope: AuditScope): Promise<unknown> {
+async function readChallengeResponse(response: Response, cancelled: () => boolean, scope: AuditScope, mapping: RedactionMapping): Promise<unknown> {
   const isStream = response.headers.get('content-type')?.includes(NDJSON_CONTENT_TYPE);
   if (!response.ok || !isStream || !response.body) {
     const payload = await response.json().catch(() => null) as { data?: unknown; error?: unknown } | null;
@@ -62,7 +71,7 @@ async function readChallengeResponse(response: Response, cancelled: () => boolea
   for await (const event of parseNdjsonStream(decodeResponse(response.body))) {
     if (cancelled()) return;
     if (event.type === 'error') throw new Error(event.message);
-    if (event.type === 'statute-search') recordStatuteSearch(event, scope);
+    if (event.type === 'statute-search') recordStatuteSearch({ ...event, query: applyMapping(event.query, mapping) }, scope);
     if (event.type === 'challenge') result = event.data;
     if (event.type === 'done') return result;
   }
@@ -85,14 +94,18 @@ async function* decodeResponse(body: ReadableStream<Uint8Array>): AsyncIterable<
   }
 }
 
-function toRiskItem(data: z.infer<typeof BatchRiskSchema>, id: string, doc: DocIndex, file: ReviewFile): RiskItem {
-  const { dimensionId, level, exaggerated, title, quote, issue, advice, statute, requiredKeyword, quoteRange: range } = data;
-  const quoteRange = range && range.end <= doc.fullText.length && doc.fullText.slice(range.start, range.end) === quote
+function toRiskItem(data: z.infer<typeof BatchRiskSchema>, id: string, doc: DocIndex, file: ReviewFile, mapping?: RedactionMapping): RiskItem {
+  const restored = mapping ? restoreDeep(data, mapping) : data;
+  const {
+    dimensionId, level, exaggerated, title, quote, issue, advice, statute, requiredKeyword,
+    quoteRange: range, verification, retrieval,
+  } = restored;
+  const quoteRange = !mapping && range && range.end <= doc.fullText.length && doc.fullText.slice(range.start, range.end) === quote
     ? range : locateQuote(doc, quote, { exactOnly: true });
-  const { confidence } = normalizeRiskDraft({ ...data, quoteRange, dimensionId });
+  const { confidence } = normalizeRiskDraft({ ...restored, quoteRange, dimensionId });
   return {
     id, dimensionId, level, exaggerated, title, quote, issue, advice, confidence, requiredKeyword,
-    statute: statute ?? null,
+    verification, retrieval, tools: restored.tools, statute: statute ?? null,
     quoteRange,
     ...(file.image ? getPhotoLocation(file, doc.blocks, quoteRange) : undefined),
     status: 'proposed',
@@ -127,7 +140,7 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
     });
   }
 
-  async function start(doc: DocIndex) {
+  async function start(doc: DocIndex, mode: ReviewMode = 'deep') {
     const current = useReviewStore.getState();
     if (current.reviewId !== id || current.file !== file || controller.current || challengeRequests.current.size > 0 || !doc.fullText.trim()) return;
     const run = new AbortController();
@@ -139,7 +152,13 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
     useReviewStore.setState({ ...emptyReview, phase: 'planning' });
 
     try {
-      const planResponse = await postJson('/api/plan', { fullText }, signal);
+      const redaction = getRedaction(id, fullText);
+      const requestText = redaction?.masked ?? fullText;
+      const countsText = redaction && redactionCounts(redaction).join('、');
+      recordAudit('system', redaction
+        ? `隐私护盾：已在本机脱敏 ${totalRedactions(redaction)} 处${countsText ? '（' + countsText + '）' : ''}，审查模型只收到脱敏文字`
+        : '隐私护盾已关闭，合同原文将发送给模型');
+      const planResponse = await postJson('/api/plan', { fullText: requestText }, signal);
       const { data: plan, error } = await planResponse.json() as { data?: ReviewPlan; error?: string };
       if (!planResponse.ok || !plan) throw new Error(error ?? '生成审查计划失败，请重试。');
       if (cancelled()) return;
@@ -148,9 +167,11 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
       const dimensions: ReviewDimension[] = [...plan.dimensions, otherReviewDimension, selfCheckDimension]
         .map((dimension) => ({ ...dimension, status: 'running', count: 0 }));
       useReviewStore.setState({ plan: { contractType, dimensions }, phase: 'reviewing' });
+      recordAudit('system', mode === 'deep' ? '审查模式：深度（两阶段核验）' : '审查模式：快速（七维并行）');
       recordAudit('system', `已准备 ${plan.dimensions.length} 个审查维度，开始审查合同`);
       const reviewResponse = await postJson('/api/review', {
-        fullText, contractType, dimensions: plan.dimensions, pageStarts: reviewPageStarts(doc.blocks),
+        fullText: requestText, contractType, mode, dimensions: plan.dimensions,
+        ...(redaction ? {} : { pageStarts: reviewPageStarts(doc.blocks) }),
       }, signal, NDJSON_CONTENT_TYPE);
       if (!reviewResponse.body) throw new Error('审查响应为空。');
 
@@ -166,8 +187,11 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
         if (event.type === 'error') throw new Error(event.message);
         if (!reviewResponse.ok) continue;
 
-        if (event.type === 'statute-search') recordStatuteSearch(event, {});
-        if (event.type === 'review-audit') recordAudit('system', event.message, { dimensionId: event.dimensionId });
+        if (event.type === 'statute-search') recordStatuteSearch(redaction ? restoreDeep(event, redaction.mapping) : event, {});
+        if (event.type === 'review-audit') {
+          const message = redaction ? restoreText(event.message, redaction.mapping) : event.message;
+          recordAudit('system', message, { dimensionId: event.dimensionId });
+        }
         if (event.type === 'reviewed' && event.dimensionId) {
           acknowledged.set(event.dimensionId, { checkedKeywordCount: event.checkedKeywords.length, error: event.error });
           if (event.error) recordAudit('system', event.error, { dimensionId: event.dimensionId });
@@ -179,7 +203,7 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
         const { dimensionId } = parsed.data;
         const count = (counts.get(dimensionId) ?? 0) + 1;
         counts.set(dimensionId, count);
-        const risk = toRiskItem(parsed.data, `${dimensionId}-${count}`, doc, file);
+        const risk = toRiskItem(parsed.data, `${dimensionId}-${count}`, doc, file, redaction?.mapping);
         useReviewStore.setState(({ plan, risks }) => ({
           risks: [...risks, risk],
           plan: plan && {
@@ -230,7 +254,7 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
     const current = useReviewStore.getState();
     if (current.file !== file) return;
     const contractType = current.plan?.contractType;
-    const { challengeHistory: history = [], ...requestRisk } = risk;
+    const { challengeHistory: history = [], verification, retrieval, ...requestRisk } = risk;
     const { id: riskId, status, challengeCount = history.length } = requestRisk;
     const scope = { dimensionId: risk.dimensionId, riskId };
     if (status === 'challenged' || requests.has(riskId)) return;
@@ -248,19 +272,24 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
     recordAudit('challenge', `用户对『${risk.title}』提出第 ${order} 次异议`, scope);
 
     try {
+      const redaction = getRedaction(id, fullText);
+      const mapping = redaction ? followUpMapping(redaction.mapping, [
+        ...history.flatMap(({ reason, reply }) => [reason, reply]), submittedReason,
+      ]) : [];
       const response = await postJson('/api/challenge', {
-        riskId, risk: requestRisk, userReason: submittedReason, history, fullText, contractType,
+        riskId, risk: maskDeep(requestRisk, mapping), userReason: applyMapping(submittedReason, mapping),
+        history: maskDeep(history, mapping), fullText: redaction?.masked ?? fullText, contractType,
       }, signal, NDJSON_CONTENT_TYPE)
         .catch(() => null);
       if (cancelled()) return;
       if (!response) throw new Error('无法连接复核服务，请重试。');
 
-      const data = await readChallengeResponse(response, cancelled, scope);
+      const data = await readChallengeResponse(response, cancelled, scope, mapping);
       if (cancelled()) return;
       const result = ChallengeResponseSchema.safeParse(data);
       if (!result.success) throw new Error('复核这条结论失败，请重试。');
 
-      const { decision, reason: reply, newStatute } = result.data;
+      const { decision, reason: reply, newStatute } = restoreDeep(result.data, mapping);
       const upheld = decision === 'uphold';
       updateRisk(riskId, {
         status: upheld ? 'upheld' : 'retracted',
@@ -269,7 +298,7 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
         challengeHistory: [...history, { order, reason: submittedReason, decision, reply }],
       });
 
-      recordAudit(decision, formatChallengeAuditMessage(order, decision, reply), scope);
+      recordAudit(decision, formatChallengeAuditMessage(order, decision, applyMapping(reply, mapping)), scope);
     } catch (error) {
       if (cancelled()) return;
       updateRisk(riskId, { status });

@@ -103,7 +103,7 @@ export default function PhotoCapture() {
   }
 
   return (
-    <main className="mx-auto min-h-dvh w-full max-w-[640px] px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:px-5">
+    <main className="mx-auto min-h-dvh w-full max-w-[640px] px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:px-5 mobile:pb-[calc(8.5rem+env(safe-area-inset-bottom))]">
       <header className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border pb-2">
         <h1 className="text-heading-lg font-semibold text-primary-dark">拍照合同</h1>
         {isRecognizing ? (
@@ -153,7 +153,7 @@ export default function PhotoCapture() {
       )}
       {atLimit && <p role="status" className="mt-2 text-auxiliary text-risk-info">一次最多 10 页，可先识别这批，之后再追加</p>}
       {error && <p role="alert" className="mt-2 text-risk-high">{error}</p>}
-      <p id="photo-privacy" className="mt-4 text-auxiliary text-risk-info">拍照识别时，处理后的照片会发送至大模型服务，用于提取文字。</p>
+      <p id="photo-privacy" className="mt-4 text-auxiliary text-risk-info">拍照识别时，处理后的照片会发送至大模型服务，用于提取文字。隐私护盾默认开启，识别后的文字在审查前会在本机脱敏。</p>
 
       <input
         ref={input}
@@ -169,7 +169,7 @@ export default function PhotoCapture() {
       />
 
       <footer className="fixed inset-x-0 bottom-0 z-10 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)]">
-        <div className="mx-auto grid w-full max-w-[640px] grid-cols-2 gap-2 px-4 py-3 sm:px-5">
+        <div className="mx-auto grid w-full max-w-[640px] grid-cols-2 gap-2 px-4 py-3 sm:px-5 mobile:pb-[calc(0.75rem+64px)]">
           <button
             type="button"
             disabled={atLimit || isRecognizing}

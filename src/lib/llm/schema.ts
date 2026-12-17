@@ -42,7 +42,36 @@ export const ChallengeHistorySchema = z.array(z.object({
   reply: z.string().trim().min(1),
 })).max(maxChallengeCount).refine((history) => history.every(({ order }, index) => order === index + 1));
 
+export const RiskVerificationSchema = z.object({
+  status: z.enum(['supported', 'weak', 'unsupported', 'pending']),
+  reason: z.string().optional(),
+  missing: z.array(z.string()).optional(),
+  edit: z.object({
+    status: z.enum(['ready', 'negotiate', 'invalid']),
+    before: z.string().optional(),
+    after: z.string().optional(),
+    advice: z.string().optional(),
+    problems: z.array(z.string()).optional(),
+  }).optional(),
+});
+
+export const RiskRetrievalSchema = z.object({
+  query: z.string().optional(),
+  selectedId: z.string().nullish(),
+  candidates: z.array(z.object({
+    id: z.string(), code: z.string(), article: z.string(), selected: z.boolean().optional(),
+  })).optional(),
+});
+
+export const ToolTraceSchema = z.object({
+  name: z.string(), input: z.record(z.string(), z.unknown()),
+  result: z.record(z.string(), z.unknown()), summary: z.string(),
+});
+
 export const RiskItemSchema = RiskDraftSchema.omit({ statuteId: true }).extend({
+  tools: ToolTraceSchema.array().optional(),
+  verification: RiskVerificationSchema.optional(),
+  retrieval: RiskRetrievalSchema.optional(),
   id: z.string().trim().min(1),
   dimensionId: z.string().trim().min(1),
   exaggerated: z.boolean().optional(),
@@ -81,11 +110,15 @@ export type PlanDraft = z.infer<typeof PlanSchema>;
 export type ChallengeResult = z.infer<typeof ChallengeResultSchema>;
 
 type RiskDraftEvidence = Pick<RiskItem, 'quoteRange'> &
-  Partial<Pick<RiskItem, 'dimensionId' | 'statute' | 'review'>> &
+  Partial<Pick<RiskItem, 'dimensionId' | 'statute' | 'review' | 'verification'>> &
   { statuteId?: string | null };
 
 export function normalizeRiskDraft<T extends RiskDraftEvidence>(draft: T): Omit<T, 'confidence'> & Pick<RiskItem, 'confidence'> {
-  const { quoteRange, statuteId, statute, review, dimensionId } = draft;
+  const { quoteRange, statuteId, statute, review, dimensionId, verification } = draft;
+  // Preserve the two-stage review's low evidence rating on receipt and cache restore.
+  if (verification?.edit && (verification.status === 'unsupported' || verification.status === 'pending')) {
+    return { ...draft, confidence: 'low' };
+  }
   const evidence = (quoteRange ? 2 : 0)
     + (statuteId || statute || review?.newStatute ? 1 : 0)
     + (dimensionId === 'selfcheck' ? 1 : 0);

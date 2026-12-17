@@ -8,14 +8,14 @@ import { CONSISTENCY_CHECK_PROMPT } from './prompts';
 import { findSigningConflicts } from './selfcheck-signing';
 import { findStructuralConflicts, type ConsistencyFinding } from './selfcheck-structure';
 
-const ConflictResultSchema = z.object({
-  conflicts: z.array(z.object({
-    title: z.string().trim().min(4).max(40),
-    firstQuote: z.string().trim().min(4).max(60),
-    secondQuote: z.string().trim().min(4).max(60),
-    conflict: z.string().trim().min(6).max(60),
-    advice: z.string().trim().min(10).max(200),
-  })),
+const ConflictResultSchema = z.object({ conflicts: z.array(z.unknown()) });
+const field = (min: number, max: number) => z.string().trim().min(min).transform((text) => text.slice(0, max));
+const ConflictSchema = z.object({
+  title: field(4, 40),
+  firstQuote: field(4, 120),
+  secondQuote: field(4, 120),
+  conflict: field(6, 60),
+  advice: field(10, 200),
 });
 
 type Range = ConsistencyFinding['first'];
@@ -31,10 +31,17 @@ function overlaps(first: Range, second: Range): boolean {
 function toFinding(fullText: string, { first, second, conflict, ...details }: ConsistencyFinding) {
   const end = Math.min(fullText.length, Math.max(first.end, first.start + 6));
   const quoteRange = { start: Math.min(first.start, end - 6), end };
+  // Keep both source ranges intact, shortening only the excerpts in the 200-character issue.
+  const budget = 200 - conflict.length - '「」与「」。'.length;
+  const left = excerpt(fullText, first);
+  const right = excerpt(fullText, second);
+  const leftLimit = Math.max(Math.floor(budget / 2), budget - right.length);
+  const firstText = left.slice(0, leftLimit);
+  const secondText = right.slice(0, budget - firstText.length);
   const draft = RiskDraftSchema.safeParse({
     ...details,
     quote: excerpt(fullText, quoteRange),
-    issue: `「${excerpt(fullText, first)}」与「${excerpt(fullText, second)}」。${conflict}`,
+    issue: `「${firstText}」与「${secondText}」。${conflict}`,
     statuteId: null,
   });
   if (!draft.success) return null;
@@ -60,7 +67,10 @@ async function findClauseConflicts(fullText: string, known: readonly Consistency
 
   const compactText = buildCompactMap(fullText);
   const findings: ConsistencyFinding[] = [];
-  for (const { firstQuote, secondQuote, ...details } of result.data.conflicts) {
+  for (const item of result.data.conflicts) {
+    const parsed = ConflictSchema.safeParse(item);
+    if (!parsed.success) continue;
+    const { firstQuote, secondQuote, ...details } = parsed.data;
     const firstMatch = locateCompactQuote(compactText, firstQuote.replace(/\s+/gu, ''));
     const secondMatch = locateCompactQuote(compactText, secondQuote.replace(/\s+/gu, ''));
     if (!firstMatch || !secondMatch || overlaps(firstMatch, secondMatch)) continue;

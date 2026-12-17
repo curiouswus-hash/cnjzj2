@@ -131,7 +131,7 @@ export default function RiskNegotiationDialog({ risk, onClose }: Props) {
         ) : (
           <>
             {result?.incomplete && (
-              <p role="status" className="text-auxiliary text-risk-medium">表述可能不完整</p>
+              <p role="status" className="text-auxiliary text-risk-medium">表述可能不完整，可重新生成再试一次。</p>
             )}
             {script && (
               <div className="select-text space-y-2.5 whitespace-pre-wrap break-words text-body leading-[1.9] selection:bg-primary-light selection:text-primary-dark">

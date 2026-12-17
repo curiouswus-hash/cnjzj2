@@ -12,6 +12,8 @@ export type TextBlock = {
 export type DocIndex = {
   fileName: string;
   pageCount: number;
+  totalPages?: number;
+  truncated?: boolean;
   fullText: string;
   blocks: TextBlock[];
   source?: 'image';
@@ -38,6 +40,7 @@ export type PhotoReviewFile = ReviewFileData & {
 export type ReviewFile = (ReviewFileData & { image?: undefined }) | PhotoReviewFile;
 
 export type ContractType = 'tripartite' | 'internship' | 'lease';
+export type ReviewMode = 'fast' | 'deep';
 
 export type DimensionStatus = 'pending' | 'running' | 'done';
 
@@ -94,7 +97,38 @@ export type StatuteSearchTrace = {
   failed?: true;
 };
 
+export type VerificationStatus = 'supported' | 'weak' | 'unsupported' | 'pending';
+
+export type RiskVerification = {
+  status: VerificationStatus;
+  reason?: string;
+  missing?: string[];
+  edit?: {
+    status: 'ready' | 'negotiate' | 'invalid';
+    before?: string;
+    after?: string;
+    advice?: string;
+    problems?: string[];
+  };
+};
+
+export type RiskRetrieval = {
+  query?: string;
+  selectedId?: string | null;
+  candidates?: { id: string; code: string; article: string; selected?: boolean }[];
+};
+
+export type ToolTrace = {
+  name: string;
+  input: Record<string, unknown>;
+  result: Record<string, unknown>;
+  summary: string;
+};
+
 export type RiskItem = {
+  tools?: ToolTrace[];
+  verification?: RiskVerification;
+  retrieval?: RiskRetrieval;
   id: string;
   dimensionId: string;
   level: RiskLevel;

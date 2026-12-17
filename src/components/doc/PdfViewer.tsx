@@ -20,6 +20,7 @@ type RenderProgress = {
 
 type Props = {
   fileBuffer: ArrayBuffer;
+  reviewPageCount?: number;
   blocks: TextBlock[];
   activeRange: RiskItem['quoteRange'];
   previewRanges: NonNullable<RiskItem['quoteRange']>[];
@@ -55,7 +56,7 @@ function scrollToTextBlock(container: HTMLElement | null, blockId: string, revea
 }
 
 const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
-  { fileBuffer, blocks, activeRange, previewRanges, extractScale, viewportWidth, visible, className, debug },
+  { fileBuffer, reviewPageCount, blocks, activeRange, previewRanges, extractScale, viewportWidth, visible, className, debug },
   ref,
 ) {
   const containerRef = useRef<HTMLElement>(null);
@@ -72,7 +73,7 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   const selectedBlock = selectedBlocks[0];
   const selectedEndPage = selectedBlocks.at(-1)?.page ?? 0;
   const extraStart = pageLimit !== null && selectedEndPage > pageLimit
-    ? Math.max(pageLimit + 1, selectedBlock?.page ?? 0)
+    ? pageLimit + 1
     : 0;
   const result = usePdfDocument(fileBuffer, attempt, pageLimit, extraStart, extraStart ? selectedEndPage : 0);
   const pdf = result?.status === 'ready' ? result : null;
@@ -86,7 +87,11 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   const currentProgress = progress?.viewports === viewports ? progress : undefined;
   const error = result?.status === 'error' ? result.message : currentProgress?.error;
   const renderedCount = currentProgress?.count ?? 0;
-  const previewLimited = pdf && pageLimit !== null && pdf.pageCount > pageLimit;
+  const previewNotice = pdf && pageLimit !== null && pdf.pageCount > pageLimit
+    ? reviewPageCount === pdf.pageCount
+      ? `默认预览前 ${pageLimit} 页，审查覆盖全文（共 ${pdf.pageCount} 页）`
+      : `默认预览前 ${pageLimit} 页，共 ${pdf.pageCount} 页`
+    : null;
 
   useImperativeHandle(ref, () => ({
     scrollToPage(page) {
@@ -208,9 +213,9 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         </div>
       ) : (
         <>
-          {mobilePreview && previewLimited && (
+          {mobilePreview && previewNotice && (
             <p role="status" className="sticky top-0 z-20 mb-2 rounded-control border border-border bg-surface px-2 py-1 text-center text-auxiliary text-risk-info">
-              默认预览前 {pageLimit} 页，完整审查不受影响
+              {previewNotice}
               {extraStart > 0 && <span className="block">已打开所选原文所在页。</span>}
             </p>
           )}
@@ -239,8 +244,8 @@ const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
               </div>
             ))}
           </div>
-          {!mobilePreview && previewLimited && (
-            <p className="mt-4 text-center text-auxiliary text-risk-info">默认预览前 {pageLimit} 页，共 {pdf.pageCount} 页。</p>
+          {!mobilePreview && previewNotice && (
+            <p className="mt-4 text-center text-auxiliary text-risk-info">{previewNotice}</p>
           )}
         </>
       )}
