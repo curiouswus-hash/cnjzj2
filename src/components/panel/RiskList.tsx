@@ -4,10 +4,12 @@ import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useS
 import { otherReviewDimension, selfCheckDimension } from '@/lib/agent/plan-rules';
 import { compareRiskOrder } from '@/lib/agent/risk-summary';
 import { getReviewDecision } from '@/lib/challenge';
+import type { SafetyReport } from '@/lib/safety/scam-check';
 import type { ReviewDimension, RiskItem } from '@/lib/types';
 import DecisionCard from './DecisionCard';
 import PlanTree from './PlanTree';
 import RiskCard from './RiskCard';
+import SafetyBanner from './SafetyBanner';
 
 const jumpHighlight = {
   audit: { duration: 2_000, ring: 'ring-2 ring-primary' },
@@ -23,6 +25,8 @@ type JumpTarget = { elementId: string; source: keyof typeof jumpHighlight };
 type FindingGroup = { id: string; name: string; items: RiskItem[] };
 
 type Props = {
+  safety?: SafetyReport;
+  onLocateSafetyRange?: (range: { start: number; end: number }) => void;
   dimensions: ReviewDimension[];
   risks: RiskItem[];
   activeId: string | null;
@@ -65,7 +69,7 @@ function groupFindings(dimensions: ReviewDimension[], risks: RiskItem[]) {
 
 const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
   { dimensions, risks, activeId, auditExpanded, mobileLayout, afterFindings, onLocate, onChallenge,
-    negotiationRequestId, onNegotiate, onNegotiationOpened, onExport, onStartCoach },
+    negotiationRequestId, onNegotiate, onNegotiationOpened, onExport, onStartCoach, safety, onLocateSafetyRange },
   ref,
 ) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -289,6 +293,7 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
       )}
       {lastGroup && <PlanTree groups={displayGroups} activeId={activeGroupId} onNavigate={navigateToGroup} />}
       <div id="review-findings" ref={listRef} aria-live="polite" className={`min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] mobile:pb-3 ${auditExpanded ? 'pb-[200px]' : 'pb-[44px]'}`}>
+        {safety && <SafetyBanner report={safety} onLocateRange={onLocateSafetyRange} />}
         {(complete || onExport || onStartCoach) && (
           <DecisionCard
             risks={risks}

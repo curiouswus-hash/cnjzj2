@@ -4,6 +4,8 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { openPdf } from '@/components/upload/openPdf';
 
+const safetyDemo = { title: '招聘协议（疑似陷阱示例·虚构数据）', file: 'recruitment-trap-demo.pdf' };
+
 const samples = [
   {
     title: '三方协议（四川版）', pages: 4, file: 'tripartite-sichuan.pdf',
@@ -30,7 +32,7 @@ export default function SampleContracts() {
 
   useEffect(() => () => request.current?.abort(), []);
 
-  async function loadSample({ title, file }: (typeof samples)[number]) {
+  async function loadSample({ title, file }: typeof safetyDemo) {
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
@@ -82,6 +84,16 @@ export default function SampleContracts() {
             </button>
           </article>
         ))}
+      </div>
+      <div className="mt-3 text-center text-body">
+        <button type="button" disabled={!!loading} aria-busy={loading === safetyDemo.file}
+          className="min-h-11 text-balance px-2 py-2 text-risk-info enabled:hover:text-primary enabled:hover:underline disabled:cursor-wait disabled:opacity-70"
+          onClick={() => { void loadSample(safetyDemo); }}>
+          {loading === safetyDemo.file ? '正在加载安全提醒示例…' : '看看安全提醒示例：一份含押金、培训费、扣证件条款的虚构协议 →'}
+        </button>
+        {failedFile === safetyDemo.file && (
+          <p role="alert" className="text-risk-high">示例加载失败，请检查网络后重新点击上方链接。</p>
+        )}
       </div>
     </section>
   );

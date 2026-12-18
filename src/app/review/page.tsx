@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import ImageViewer from '@/components/doc/ImageViewer';
 import PdfViewer, { type PdfViewerHandle } from '@/components/doc/PdfViewer';
 import ReviewDebugControls from '@/components/doc/ReviewDebugControls';
@@ -21,6 +21,7 @@ import { getPhotoLocation } from '@/lib/ocr/locate';
 import { maxScannedPdfPages, recognizeScannedPdf, type ScanProgress } from '@/lib/ocr/scanned-pdf';
 import { applyMapping, totalRedactions, type RedactionResult } from '@/lib/privacy/redact';
 import { clearRedaction, getRedaction, setShieldEnabled } from '@/lib/privacy/session';
+import { checkContractSafety } from '@/lib/safety/scam-check';
 import { emptyReview, useReviewStore } from '@/lib/store/review';
 import { readReviewSnapshot } from '@/lib/store/review-cache';
 import {
@@ -30,7 +31,7 @@ import {
 import type { PhotoLocation, ReviewFile, ReviewMode, RiskItem } from '@/lib/types';
 
 type QuoteRange = NonNullable<RiskItem['quoteRange']>;
-type Selection = ({ range: QuoteRange } | PhotoLocation) & { riskId: string | null; source?: 'risk' | 'baseline' | 'ledger' };
+type Selection = ({ range: QuoteRange } | PhotoLocation) & { riskId: string | null; source?: 'risk' | 'baseline' | 'ledger' | 'safety' };
 const defaultExtractScale = 1;
 const highlightDuration = 1_200;
 const challengeHintKey = 'seen-challenge-hint';
@@ -193,6 +194,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
   const [baselineError, setBaselineError] = useState('');
   const [baselineAttempt, setBaselineAttempt] = useState(0);
   const contractType = useReviewStore((state) => state.plan?.contractType);
+  const safety = useMemo(() => doc && contractType ? checkContractSafety(doc.fullText, contractType) : undefined, [doc, contractType]);
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, getViewportWidth, getServerViewportWidth);
   const mobileLayout = viewportWidth !== null && viewportWidth <= 900;
   const { phase, dimensions, risks, planError, historyError, start, submitChallenge } = useContractReview(id, file, extractScale, previewRisk);
@@ -206,7 +208,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
   const checkingRisk = risks.some(({ status }) => status === 'challenged');
   const reparsing = restored && !doc && !extractError && !file.image;
   const activeRiskId = selection?.riskId ?? null;
-  const hasLocation = activeRiskId !== null || selection?.source === 'baseline' || selection?.source === 'ledger';
+  const hasLocation = activeRiskId !== null || selection?.source === 'baseline' || selection?.source === 'ledger' || selection?.source === 'safety';
   const activeRange = selection && 'range' in selection && (debugEnabled || hasLocation) ? selection.range : null;
   const photoLocation = selection && 'approxPage' in selection ? selection : undefined;
   const documentVisible = !mobileLayout || activeTab === 'document';
@@ -257,11 +259,11 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
   useEffect(() => {
     if (debugEnabled) return;
     setShowBlocks(false);
-    if (selection?.riskId === null && selection.source !== 'baseline' && selection.source !== 'ledger') {
+    if (selection && !hasLocation) {
       manualHighlight.current = false;
       setSelection(null);
     }
-  }, [debugEnabled, selection]);
+  }, [debugEnabled, selection, hasLocation]);
 
   useEffect(() => {
     if (file.image || useReviewStore.getState().docIndex) return;
@@ -718,6 +720,8 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
               ) : dimensions.length > 0 || canExport ? (
                 <RiskList
                   ref={riskListRef}
+                  safety={phase === 'complete' ? safety : undefined}
+                  onLocateSafetyRange={(range) => selectRange(range, null, 'safety')}
                   onExport={canExport ? () => setExportOpen(true) : undefined}
                   onStartCoach={canExport ? () => setCoachOpen(true) : undefined}
                   dimensions={dimensions}
