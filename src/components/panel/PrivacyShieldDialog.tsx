@@ -99,7 +99,7 @@ export default function PrivacyShieldDialog({ enabled, redaction, busy, onChange
       <ul className="mt-3 list-disc space-y-1.5 pl-4 text-auxiliary text-risk-info">
         <li>自动识别可能遗漏个人信息，发送前请核对合同。关闭护盾后，原文会发送给模型。</li>
         <li>打开基准比对时，合同原文会发送到本站服务端完成比对，不发送给模型，不留存合同内容。如不希望上传原文，可不使用基准比对。</li>
-        <li>拍照识别时，处理后的图片会发给视觉模型提取文字。隐私护盾仅处理识别后的文字。</li>
+        <li>拍照或扫描件识别时，处理后的图片会发给视觉模型提取文字。隐私护盾仅处理识别后的文字。</li>
       </ul>
     </dialog>
   );

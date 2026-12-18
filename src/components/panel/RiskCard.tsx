@@ -33,7 +33,10 @@ function formatStatute({ code, article, text }: Statute) {
 export default function RiskCard({
   risk, dimensionName, mobileLayout, active, onLocate, onChallenge, autoOpenNegotiation, onNegotiationOpened,
 }: Props) {
-  const isPhoto = useReviewStore((state) => state.sourceMode === 'image');
+  const imageLabel = useReviewStore((state) => state.sourceMode === 'image'
+    ? state.file?.image?.origin === 'pdf-scan' ? '扫描件识别' : '拍照识别'
+    : undefined);
+  const isPhoto = !!imageLabel;
   const [detailsExpanded, setDetailsExpanded] = useState(risk.level === 'high');
   const [challengeOpen, setChallengeOpen] = useState(false);
   const [negotiationOpen, setNegotiationOpen] = useState(false);
@@ -57,7 +60,7 @@ export default function RiskCard({
   const canLocate = exactLocation && !checking;
   const { approxPage, approxPercent } = risk;
   const photoLocation = approxPage !== undefined && approxPercent !== undefined
-    ? `拍照识别 · 第 ${approxPage} 页 · 约 ${Math.round(approxPercent * 100)}% 位置`
+    ? `${imageLabel} · 第 ${approxPage} 页 · 约 ${Math.round(approxPercent * 100)}% 位置`
     : null;
   const hasQuickLocation = exactLocation || (compact && isPhoto && photoLocation !== null);
   const atLimit = challengeCount >= maxChallengeCount;
@@ -168,7 +171,7 @@ export default function RiskCard({
               {photoLocation}
             </button>
           ) : (
-            <p className="mt-1 text-risk-info">拍照识别 · 位置未能确认</p>
+            <p className="mt-1 text-risk-info">{imageLabel} · 位置未能确认</p>
           ))}
           {!compact && !expanded && (
             <p className="my-0.5 line-clamp-2 break-words text-risk-info">{risk.issue}</p>
@@ -206,7 +209,7 @@ export default function RiskCard({
               <dt className="font-semibold text-primary-dark">建议</dt>
               <dd>{risk.advice}</dd>
             </dl>
-            <EvidenceChain risk={risk} />
+            <EvidenceChain risk={risk} imageLabel={imageLabel} />
             {risk.review && (
               <p role="status" className="mt-2 whitespace-pre-line break-words border-t border-border pt-2 text-black">
                 <span className="mr-1 font-semibold">复核理由</span>{risk.review.reason}

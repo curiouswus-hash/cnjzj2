@@ -5,7 +5,7 @@ const databaseName = 'pre-sign-review-cache';
 const documentsStore = 'documents';
 const photoDraftKey = 'photo-draft';
 
-type StoredDocument = ReviewFile & { pageCount: number; textLength: number; imageBlocks?: TextBlock[] };
+type StoredDocument = ReviewFile & { pageCount: number; totalPages?: number; textLength: number; imageBlocks?: TextBlock[] };
 type PhotoDraft = { id: string; document: StoredDocument };
 
 const pdfKey = (id: string) => `pdf:${id}`;
@@ -84,6 +84,7 @@ function toStoredDocument(file: ReviewFile, doc: DocIndex): StoredDocument {
   return {
     ...file,
     pageCount: doc.pageCount,
+    ...(file.image?.origin === 'pdf-scan' && { totalPages: doc.totalPages }),
     textLength: doc.fullText.length,
   };
 }
@@ -151,5 +152,10 @@ export function rebuildDocIndex(document: StoredDocument, blocks: TextBlock[]): 
     fullText += '\n'.repeat(charStart - fullText.length) + str;
   }
   fullText += '\n'.repeat(textLength - fullText.length);
-  return { fileName, pageCount, fullText, blocks, ...(document.image && { source: 'image' as const }) };
+  const { totalPages } = document;
+  return {
+    fileName, pageCount, fullText, blocks,
+    ...(document.image && { source: 'image' as const }),
+    ...(totalPages !== undefined && { totalPages, truncated: totalPages > pageCount }),
+  };
 }

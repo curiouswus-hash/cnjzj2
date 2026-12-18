@@ -29,6 +29,8 @@ export type PhotoLocation = { approxPage: number; approxPercent: number };
 export type PhotoReviewFile = ReviewFileData & {
   image: {
     id: string;
+    origin?: 'photo' | 'pdf-scan';
+    sourceFileName?: string;
     width: number;
     height: number;
     additionalPages?: PhotoPage[];

@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { chatVision, LLMError } from '@/lib/llm/client';
 import { fitOcrBlocks, ocrResultSchema } from '@/lib/ocr/blocks';
 
+export const maxDuration = 60;
+
 const prompt = `识别图片中的全部合同文字，按阅读顺序和段落输出以下 JSON：
 {"blocks":[{"text":"…","x":0.12,"y":0.34,"w":0.76,"h":0.03}]}
 

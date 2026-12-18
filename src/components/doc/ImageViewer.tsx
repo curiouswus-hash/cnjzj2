@@ -12,6 +12,7 @@ type Props = {
 };
 
 export default function ImageViewer({ file, location, visible, className, debugBlocks }: Props) {
+  const label = file.image.origin === 'pdf-scan' ? '合同扫描件' : '合同照片';
   const pages = useMemo(() => {
     const { fileBuffer, image: { width, height, additionalPages = [] } } = file;
     return [{ fileBuffer, width, height }, ...additionalPages];
@@ -31,7 +32,7 @@ export default function ImageViewer({ file, location, visible, className, debugB
 
   return (
     <section
-      aria-label="合同照片预览"
+      aria-label={`${label}预览`}
       tabIndex={visible ? 0 : undefined}
       className={`w-full min-w-0 space-y-3 overflow-auto px-2 pb-3 pt-2 mobile:overscroll-contain ${className ?? ''}`}
     >
@@ -48,7 +49,7 @@ export default function ImageViewer({ file, location, visible, className, debugB
               className="relative isolate overflow-hidden bg-white shadow-sm"
               style={{ aspectRatio: `${width} / ${height}` }}
             >
-              {url && <img src={url} width={width} height={height} alt={`合同照片第 ${page} 页`} className="absolute inset-0 block h-full w-full" />}
+              {url && <img src={url} width={width} height={height} alt={`${label}第 ${page} 页`} className="absolute inset-0 block h-full w-full" />}
               {debugBlocks?.filter((block) => block.page === page).map(({ id, rect }) => (
                 <div
                   key={id}

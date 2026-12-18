@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import ImageViewer from '@/components/doc/ImageViewer';
 import PdfViewer, { type PdfViewerHandle } from '@/components/doc/PdfViewer';
@@ -16,11 +16,15 @@ import { useContractReview } from '@/components/panel/useContractReview';
 import { getReviewDecision } from '@/lib/challenge';
 import type { BaselineResult } from '@/lib/baseline/types';
 import { getPhotoLocation } from '@/lib/ocr/locate';
+import { maxScannedPdfPages, recognizeScannedPdf, type ScanProgress } from '@/lib/ocr/scanned-pdf';
 import { applyMapping, totalRedactions, type RedactionResult } from '@/lib/privacy/redact';
 import { clearRedaction, getRedaction, setShieldEnabled } from '@/lib/privacy/session';
 import { emptyReview, useReviewStore } from '@/lib/store/review';
 import { readReviewSnapshot } from '@/lib/store/review-cache';
-import { getActiveReviewId, isReviewId, readReviewDocument, rebuildDocIndex, rememberReviewFile } from '@/lib/store/review-document';
+import {
+  createReviewId, getActiveReviewId, isReviewId, readReviewDocument, rebuildDocIndex,
+  rememberReviewFile, removeReviewPhotoDraft, storeReviewPhotoDraft,
+} from '@/lib/store/review-document';
 import type { PhotoLocation, ReviewFile, ReviewMode, RiskItem } from '@/lib/types';
 
 type QuoteRange = NonNullable<RiskItem['quoteRange']>;
@@ -149,6 +153,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
   id: string; file: ReviewFile; extractScale: number;
 }) {
   const { fileBuffer, fileName } = file;
+  const router = useRouter();
   const failedPhotoPages = file.image?.failedPages;
   const debugEnabled = useSearchParams().get('debug') === '1';
   const doc = useReviewStore((state) => state.docIndex);
@@ -165,6 +170,10 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
   const [previews, setPreviews] = useState<{ id: string; range: QuoteRange }[]>([]);
   const [showBlocks, setShowBlocks] = useState(false);
   const [extractError, setExtractError] = useState('');
+  const [scanning, setScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
+  const [scanError, setScanError] = useState('');
+  const scanController = useRef<AbortController | null>(null);
   const [reviewMode, setReviewMode] = useState<ReviewMode>(initialMode);
   const autoStartedRef = useRef(false);
   const [slowReview, setSlowReview] = useState(false);
@@ -198,6 +207,10 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
   const resultsVisible = !mobileLayout || activeTab === 'results' || activeTab === 'baseline';
 
   useEffect(() => () => clearRedaction(id), [id]);
+  useEffect(() => () => {
+    scanController.current?.abort();
+    scanController.current = null;
+  }, []);
   useEffect(() => {
     setShieldEnabled(id, privacyShield);
     setRedaction(privacyShield && doc ? getRedaction(id, doc.fullText) : null);
@@ -323,15 +336,47 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
     resultsTabRef.current?.focus({ preventScroll: true });
   }
 
+  const scanCandidate = !file.image && !!doc && doc.pageCount > 0 && !doc.fullText.trim() && !extractError;
+  const scanLimit = Math.min(doc?.pageCount ?? 0, maxScannedPdfPages);
+  const scanTruncated = (doc?.totalPages ?? doc?.pageCount ?? 0) > scanLimit;
   const textError = file.image
     ? (!doc ? '无法读取照片识别结果，请重新拍照上传。' : '')
-    : extractError || (doc && !doc.fullText.trim() ? 'PDF 中没有可审查的文字。' : '');
+    : extractError || (doc && !doc.pageCount ? '这份 PDF 没有可读取的页面。' : '');
+
+  async function recognizeScan() {
+    if (!scanCandidate || scanController.current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    scanController.current = controller;
+    setScanning(true);
+    setScanProgress({ page: 1, total: scanLimit, stage: 'render' });
+    setScanError('');
+    try {
+      const result = await recognizeScannedPdf(fileBuffer, fileName, { signal, onProgress: setScanProgress });
+      signal.throwIfAborted();
+      const nextId = createReviewId();
+      await storeReviewPhotoDraft(nextId, result.file, result.docIndex);
+      if (signal.aborted) void removeReviewPhotoDraft(nextId).catch(() => {});
+      signal.throwIfAborted();
+      rememberReviewFile(nextId);
+      useReviewStore.getState().setPhoto(nextId, result.file, result.docIndex);
+      router.push(`/review?id=${nextId}&autostart=1&mode=${reviewMode}`);
+    } catch (error) {
+      if (!signal.aborted) setScanError(error instanceof Error ? error.message : '扫描件识别失败，请重试。');
+    } finally {
+      if (scanController.current === controller) {
+        scanController.current = null;
+        setScanning(false);
+        setScanProgress(null);
+      }
+    }
+  }
 
   useEffect(() => {
-    if (!autostart || !doc || phase !== 'idle' || textError || restored || autoStartedRef.current) return;
+    if (!autostart || !doc || scanCandidate || phase !== 'idle' || textError || restored || autoStartedRef.current) return;
     autoStartedRef.current = true;
     void start(doc, reviewMode);
-  }, [autostart, doc, phase, textError, restored, start, reviewMode]);
+  }, [autostart, doc, scanCandidate, phase, textError, restored, start, reviewMode]);
 
   const viewerProps = {
     blocks: doc?.blocks ?? [],
@@ -368,7 +413,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
   const reviewButton = (
     <button
       type="button"
-      disabled={!doc || !!textError || busy || checkingRisk}
+      disabled={!doc || scanCandidate || !!textError || busy || checkingRisk}
       onClick={() => {
         if (!doc) return;
         setBaselineAttempt(0);
@@ -400,7 +445,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
               <path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6z" />
               {privacyShield ? <path d="m8 12 3 3 5-6" /> : <path d="M12 8v5m0 3v.2" />}
             </svg>
-            隐私护盾 · {privacyShield ? (redaction ? `已脱敏 ${totalRedactions(redaction)} 处` : '已开启') : '未开启'}
+            隐私护盾 · {privacyShield ? (redaction && !scanCandidate ? `已脱敏 ${totalRedactions(redaction)} 处` : '已开启') : '未开启'}
           </button>
           <div className="flex items-center gap-2 mobile:order-last mobile:basis-full mobile:justify-between">
             <div role="group" aria-label="审查模式" className="flex rounded-control border border-border bg-surface p-0.5">
@@ -409,7 +454,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
                   key={mode}
                   type="button"
                   aria-pressed={reviewMode === mode}
-                  disabled={busy}
+                  disabled={busy || scanning}
                   onClick={() => setReviewMode(mode)}
                   className="rounded-control px-2.5 py-1.5 text-auxiliary font-semibold text-risk-info aria-pressed:bg-primary-light aria-pressed:text-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed"
                 >
@@ -453,7 +498,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
         <PrivacyShieldDialog
           enabled={privacyShield}
           redaction={redaction}
-          busy={busy || checkingRisk}
+          busy={busy || scanning || checkingRisk}
           onChange={setPrivacyShield}
           onClose={() => setPrivacyOpen(false)}
         />
@@ -463,7 +508,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
           深度核验仍在进行，通常需要 30-60 秒；如长时间无结果，可重试或切换快速审查。
         </p>
       )}
-      {doc?.truncated && (
+      {doc?.truncated && !scanCandidate && (
         <p role="alert" className="mb-3 shrink-0 rounded-control bg-risk-medium-bg px-3.5 py-2 text-auxiliary text-risk-medium mobile:mb-2">
           合同共 {doc.totalPages} 页，本次仅读取前 {doc.pageCount} 页，超出部分未审查。
         </p>
@@ -556,7 +601,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
                 <PdfViewer
                   ref={viewerRef}
                   fileBuffer={fileBuffer}
-                  reviewPageCount={textError ? undefined : doc?.pageCount}
+                  reviewPageCount={textError ? undefined : scanCandidate ? scanLimit : doc?.pageCount}
                   extractScale={extractScale}
                   viewportWidth={viewportWidth}
                   {...viewerProps}
@@ -609,6 +654,44 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
                   onRetry={() => setBaselineAttempt((n) => n + 1)}
                   onLocateRange={(range) => selectRange(range, null, 'baseline')}
                 />
+              ) : scanCandidate ? (
+                <div className="min-h-0 overflow-y-auto px-3 pb-3">
+                  <section aria-labelledby="scan-title" className="space-y-3 rounded-surface border border-border p-4 text-body leading-6">
+                    <h3 id="scan-title" className="text-heading-sm font-semibold text-primary-dark">这份 PDF 没有文字层，可能是扫描件</h3>
+                    <p>
+                      可以识别前 {scanLimit} 页中的文字（合同共 {doc.totalPages ?? doc.pageCount} 页），识别完成后自动开始审查。
+                      {scanTruncated && <strong className="block text-risk-medium">超出 {scanLimit} 页的部分不会识别和审查。</strong>}
+                    </p>
+                    <p className="rounded-control bg-page p-3 text-auxiliary leading-5 text-risk-info">
+                      识别时会把扫描页图片发送给视觉模型提取文字；识别后的文字在审查前仍会按隐私护盾脱敏。
+                    </p>
+                    {scanError && <p role="alert" className="text-risk-high">{scanError}</p>}
+                    {scanning ? (
+                      <>
+                        {scanProgress && (
+                          <p role="status" className="flex items-center gap-2 font-medium tabular-nums text-primary-dark">
+                            <span aria-hidden="true" className="size-4 animate-spin rounded-[50%] border-2 border-primary border-t-transparent motion-reduce:animate-none" />
+                            正在{scanProgress.stage === 'render' ? '渲染' : '识别'}第 {scanProgress.page} / {scanProgress.total} 页…
+                          </p>
+                        )}
+                        <button type="button" onClick={() => scanController.current?.abort()}
+                          className="min-h-11 w-full rounded-control border border-border font-semibold text-primary hover:bg-primary-light">
+                          取消识别
+                        </button>
+                      </>
+                    ) : (
+                      <div className="flex flex-wrap gap-2 mobile:flex-col">
+                        <button type="button" disabled={scanning} onClick={recognizeScan}
+                          className="min-h-11 flex-1 rounded-control bg-primary px-3 py-2 font-semibold text-surface hover:bg-primary-dark">
+                          识别扫描件并开始审查
+                        </button>
+                        <Link href="/capture" className="inline-flex min-h-11 items-center justify-center rounded-control border border-border px-4 font-semibold text-primary hover:bg-primary-light">
+                          拍照上传
+                        </Link>
+                      </div>
+                    )}
+                  </section>
+                </div>
               ) : textError || planError ? (
                 <p role="alert" className="break-words px-4 pb-4 text-risk-high">{textError || planError}</p>
               ) : dimensions.length > 0 || canExport ? (

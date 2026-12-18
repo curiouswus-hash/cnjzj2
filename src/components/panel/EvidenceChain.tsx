@@ -1,7 +1,6 @@
 'use client';
 
 import { selfCheckDimension } from '@/lib/agent/plan-rules';
-import { useReviewStore } from '@/lib/store/review';
 import type { RiskItem, RiskVerification, ToolTrace } from '@/lib/types';
 
 const verificationText = {
@@ -136,8 +135,7 @@ function EditReview({ edit }: { edit?: RiskVerification['edit'] }) {
   );
 }
 
-export default function EvidenceChain({ risk }: { risk: RiskItem }) {
-  const isPhoto = useReviewStore((state) => state.sourceMode === 'image');
+export default function EvidenceChain({ risk, imageLabel }: { risk: RiskItem; imageLabel?: string }) {
   const { verification, challengeHistory, level, confidence } = risk;
   const [label, explanation] = grading[level];
   return (
@@ -158,7 +156,7 @@ export default function EvidenceChain({ risk }: { risk: RiskItem }) {
           <h5>原文定位</h5>
           <p className="text-risk-info">
             {risk.dimensionId === selfCheckDimension.id && '合同自检 · '}
-            {isPhoto ? '拍照识别，未精确定位' : risk.quoteRange ? '已精确定位' : '未能精确定位'}
+            {imageLabel ? `${imageLabel}，未精确定位` : risk.quoteRange ? '已精确定位' : '未能精确定位'}
           </p>
           <blockquote className="whitespace-pre-line font-serif">{risk.quote}</blockquote>
         </li>

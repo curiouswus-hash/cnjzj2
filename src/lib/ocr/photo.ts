@@ -33,7 +33,7 @@ async function normalizePhoto(file: File) {
   }
 }
 
-function readAsDataUrl(blob: Blob): Promise<string> {
+export function readAsDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -42,19 +42,25 @@ function readAsDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-export function buildPhotoReview(pages: RecognizedPhoto[], failedPages: number[] = []): { file: PhotoReviewFile; docIndex: DocIndex } {
+export function buildPhotoReview(
+  pages: RecognizedPhoto[],
+  failedPages: number[] = [],
+  options: { fileName?: string; origin?: 'photo' | 'pdf-scan'; sourceFileName?: string } = {},
+): { file: PhotoReviewFile; docIndex: DocIndex } {
   const [first, ...remaining] = pages;
   if (!first || pages.length + failedPages.length > maxPhotoPages) throw new Error('Invalid photo page count');
   const now = new Date();
   const pad = (value: number) => String(value).padStart(2, '0');
   const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   const time = `${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
-  const fileName = `拍照合同-${date}_${time}`;
+  const fileName = options.fileName ?? `拍照合同-${date}_${time}`;
   const file: PhotoReviewFile = {
     fileName,
     fileBuffer: first.fileBuffer,
     image: {
       id: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+      ...(options.origin && { origin: options.origin }),
+      ...(options.sourceFileName !== undefined && { sourceFileName: options.sourceFileName }),
       width: first.width,
       height: first.height,
       additionalPages: remaining.map(({ fileBuffer, width, height }) => ({ fileBuffer, width, height })),

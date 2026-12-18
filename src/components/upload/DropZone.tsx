@@ -102,6 +102,7 @@ export default function DropZone({ title }: { title: string }) {
       <div className="mt-4 flex flex-wrap items-center justify-between gap-4 mobile:flex-col-reverse">
         <p id="upload-privacy" className="text-left text-auxiliary leading-6 text-risk-info mobile:text-center">
           PDF 文件在你的浏览器内解析，原始 PDF 不会上传。<br />
+          扫描件 PDF 上传后可选择识别文字，最多识别前 10 页。<br />
           审查时，合同文字内容会发送至大模型服务进行分析。本站服务器不留存合同内容。
         </p>
         <input
