@@ -9,6 +9,7 @@ import ReviewDebugControls from '@/components/doc/ReviewDebugControls';
 import AuditDrawer from '@/components/log/AuditDrawer';
 import LegalScopeNote from '@/components/legal/LegalScopeNote';
 import BaselinePanel from '@/components/panel/BaselinePanel';
+import LeaseLedgerPanel from '@/components/panel/LeaseLedgerPanel';
 import ExportReportDialog from '@/components/panel/ExportReportDialog';
 import PrivacyShieldDialog from '@/components/panel/PrivacyShieldDialog';
 import RiskList, { type RiskListHandle } from '@/components/panel/RiskList';
@@ -28,13 +29,14 @@ import {
 import type { PhotoLocation, ReviewFile, ReviewMode, RiskItem } from '@/lib/types';
 
 type QuoteRange = NonNullable<RiskItem['quoteRange']>;
-type Selection = ({ range: QuoteRange } | PhotoLocation) & { riskId: string | null; source?: 'risk' | 'baseline' };
+type Selection = ({ range: QuoteRange } | PhotoLocation) & { riskId: string | null; source?: 'risk' | 'baseline' | 'ledger' };
 const defaultExtractScale = 1;
 const highlightDuration = 1_200;
 const challengeHintKey = 'seen-challenge-hint';
 const reviewTabs = [
   { id: 'results', label: '审查结论' },
   { id: 'baseline', label: '基准比对' },
+  { id: 'ledger', label: '时间轴账本' },
   { id: 'document', label: '合同原文' },
 ] as const;
 type ReviewTab = (typeof reviewTabs)[number]['id'];
@@ -183,7 +185,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
   const [exportOpen, setExportOpen] = useState(false);
   const [redaction, setRedaction] = useState<RedactionResult | null>(null);
   const [activeTab, setActiveTab] = useState<ReviewTab>('results');
-  const [panelView, setPanelView] = useState<'review' | 'baseline'>('review');
+  const [panelView, setPanelView] = useState<'review' | 'baseline' | 'ledger'>('review');
   const [baselineData, setBaselineData] = useState<BaselineResult | null>(null);
   const [baselineLoading, setBaselineLoading] = useState(false);
   const [baselineError, setBaselineError] = useState('');
@@ -195,16 +197,18 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
   const canExport = phase === 'complete' && !!doc;
   const baselineEnabled = contractType === 'tripartite' && phase === 'complete';
   const showBaseline = baselineEnabled && panelView === 'baseline';
-  const tabs = reviewTabs.filter(({ id }) => id !== 'baseline' || baselineEnabled);
+  const ledgerEnabled = contractType === 'lease' && phase === 'complete' && !!doc;
+  const showLedger = ledgerEnabled && panelView === 'ledger';
+  const tabs = reviewTabs.filter(({ id }) => (id !== 'baseline' || baselineEnabled) && (id !== 'ledger' || ledgerEnabled));
   const busy = phase === 'planning' || phase === 'reviewing';
   const checkingRisk = risks.some(({ status }) => status === 'challenged');
   const reparsing = restored && !doc && !extractError && !file.image;
   const activeRiskId = selection?.riskId ?? null;
-  const hasLocation = activeRiskId !== null || selection?.source === 'baseline';
+  const hasLocation = activeRiskId !== null || selection?.source === 'baseline' || selection?.source === 'ledger';
   const activeRange = selection && 'range' in selection && (debugEnabled || hasLocation) ? selection.range : null;
   const photoLocation = selection && 'approxPage' in selection ? selection : undefined;
   const documentVisible = !mobileLayout || activeTab === 'document';
-  const resultsVisible = !mobileLayout || activeTab === 'results' || activeTab === 'baseline';
+  const resultsVisible = !mobileLayout || activeTab === 'results' || activeTab === 'baseline' || activeTab === 'ledger';
 
   useEffect(() => () => clearRedaction(id), [id]);
   useEffect(() => () => {
@@ -251,7 +255,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
   useEffect(() => {
     if (debugEnabled) return;
     setShowBlocks(false);
-    if (selection?.riskId === null && selection.source !== 'baseline') {
+    if (selection?.riskId === null && selection.source !== 'baseline' && selection.source !== 'ledger') {
       manualHighlight.current = false;
       setSelection(null);
     }
@@ -328,7 +332,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
   function switchTab(tab: ReviewTab) {
     setActiveTab(tab);
     if (tab === 'baseline') setBaselineAttempt((attempt) => attempt || 1);
-    if (tab !== 'document') setPanelView(tab === 'baseline' ? 'baseline' : 'review');
+    if (tab !== 'document') setPanelView(tab === 'results' ? 'review' : tab);
   }
 
   function returnToResults() {
@@ -545,7 +549,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
               switchTab(next);
               document.getElementById(`review-tab-${next}`)?.focus({ preventScroll: true });
             }}
-            className={`hidden min-h-11 shrink-0 rounded-t-surface border-x border-t border-border bg-surface mobile:grid ${baselineEnabled ? 'grid-cols-3' : 'grid-cols-2'}`}
+            className={`hidden min-h-11 shrink-0 rounded-t-surface border-x border-t border-border bg-surface mobile:grid ${tabs.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}
           >
             {tabs.map(({ id, label }) => {
               const selected = activeTab === id;
@@ -611,7 +615,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
             <aside
               id="review-panel-results"
               role={mobileLayout ? 'tabpanel' : undefined}
-              aria-labelledby={mobileLayout ? (showBaseline ? 'review-tab-baseline' : 'review-tab-results') : undefined}
+              aria-labelledby={mobileLayout ? (showBaseline ? 'review-tab-baseline' : showLedger ? 'review-tab-ledger' : 'review-tab-results') : undefined}
               aria-label={mobileLayout ? undefined : '合同审查'}
               aria-hidden={!resultsVisible || undefined}
               tabIndex={mobileLayout && resultsVisible ? 0 : undefined}
@@ -619,7 +623,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
                 resultsVisible ? '' : 'mobile:invisible mobile:pointer-events-none mobile:opacity-0'
               }`}
             >
-              {summary && <div className="hidden shrink-0 border-b border-border px-3 py-2.5 mobile:block">{summary}</div>}
+              {summary && !showLedger && <div className="hidden shrink-0 border-b border-border px-3 py-2.5 mobile:block">{summary}</div>}
               {coverageIncomplete && (
                 <p role="alert" className="border-b border-border bg-risk-medium-bg px-4 py-2 text-auxiliary text-risk-medium">
                   {failedDimensions.length > 0
@@ -628,10 +632,10 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
                 </p>
               )}
               <div className={`flex items-baseline justify-between gap-3 px-4 pb-2 pt-3.5 mobile:pt-2 ${summary ? 'mobile:sr-only' : ''}`}>
-                {baselineEnabled ? (
+                {baselineEnabled || ledgerEnabled ? (
                   <div role="group" aria-label="结果视图" className="flex rounded-control border border-border p-0.5 mobile:hidden">
-                    {reviewTabs.map(({ id, label }) => id !== 'document' && (
-                      <button key={id} type="button" aria-pressed={showBaseline === (id === 'baseline')}
+                    {tabs.map(({ id, label }) => id !== 'document' && (
+                      <button key={id} type="button" aria-pressed={id === (showBaseline ? 'baseline' : showLedger ? 'ledger' : 'results')}
                         onClick={() => switchTab(id)}
                         className="min-h-11 rounded-control px-3 font-semibold text-risk-info hover:text-primary aria-pressed:bg-primary-light aria-pressed:text-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
                         {label}
@@ -641,7 +645,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
                 ) : <h2 className="text-heading-sm font-semibold text-primary-dark">审查结论</h2>}
                 {risks.length > 0 && (
                   <span className="text-auxiliary tabular-nums text-ink3">
-                    {showBaseline && '审查结论 '}{currentRisks.length} 条{risks.length > currentRisks.length && `（另有 ${risks.length - currentRisks.length} 条已撤回）`}
+                    {(showBaseline || showLedger) && '审查结论 '}{currentRisks.length} 条{risks.length > currentRisks.length && `（另有 ${risks.length - currentRisks.length} 条已撤回）`}
                   </span>
                 )}
               </div>
@@ -654,6 +658,8 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
                   onRetry={() => setBaselineAttempt((n) => n + 1)}
                   onLocateRange={(range) => selectRange(range, null, 'baseline')}
                 />
+              ) : showLedger ? (
+                <LeaseLedgerPanel doc={doc} onLocateRange={(range) => selectRange(range, null, 'ledger')} />
               ) : scanCandidate ? (
                 <div className="min-h-0 overflow-y-auto px-3 pb-3">
                   <section aria-labelledby="scan-title" className="space-y-3 rounded-surface border border-border p-4 text-body leading-6">
