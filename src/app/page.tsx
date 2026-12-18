@@ -84,6 +84,15 @@ export default function HomePage() {
         <div className="bg-[#f8f8fc]">
           <div className="mx-auto max-w-[1176px] px-6 py-16 mobile:px-5 mobile:py-10">
             <SampleContracts />
+            <section className="mt-8 flex items-center justify-between gap-5 rounded-surface border border-primary/20 bg-white p-6 mobile:flex-col mobile:items-start mobile:p-5">
+              <div>
+                <h2 className="text-heading-lg font-bold">已签三方？入职前再核对一次</h2>
+                <p className="mt-2 leading-6 text-risk-info">对比三方协议与劳动合同，看看薪资、试用期、服务期、违约金、户口有没有缩水或新增负担。</p>
+              </div>
+              <a href="/promise-check" className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-[10px] bg-primary px-5 font-semibold text-white hover:bg-primary-dark">
+                核对三方承诺 <span aria-hidden="true">→</span>
+              </a>
+            </section>
           </div>
         </div>
         <div className="mx-auto max-w-[1176px] space-y-16 px-6 py-16 mobile:space-y-10 mobile:px-5 mobile:py-10">
