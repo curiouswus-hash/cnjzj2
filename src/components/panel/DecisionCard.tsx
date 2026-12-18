@@ -11,6 +11,7 @@ type Props = {
   onShowAll: () => void;
   onShowHigh: () => void;
   onExport?: () => void;
+  onStartCoach?: () => void;
 };
 
 const tones = {
@@ -20,7 +21,7 @@ const tones = {
 };
 const action = 'min-h-11 rounded-control px-1.5 font-semibold text-primary enabled:hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:text-ink3';
 
-export default function DecisionCard({ risks, onLocate, onNegotiate, onShowAll, onShowHigh, onExport }: Props) {
+export default function DecisionCard({ risks, onLocate, onNegotiate, onShowAll, onShowHigh, onExport, onStartCoach }: Props) {
   const { level, label, summary, high, medium, info, topFixes, questions } = getDecisionSummary(risks);
   const [feedback, setFeedback] = useState('');
 
@@ -87,8 +88,14 @@ export default function DecisionCard({ risks, onLocate, onNegotiate, onShowAll, 
         <ol className="list-decimal space-y-1 pl-4 text-[13px] leading-5 marker:text-primary">
           {questions.map((question) => <li key={question}>{question}</li>)}
         </ol>
-        {(risks.length > 0 || onExport) && (
+        {(risks.length > 0 || onExport || onStartCoach) && (
           <footer className="mt-3 flex flex-col gap-2 border-t border-border pt-2">
+            {onStartCoach && (
+              <button type="button" aria-haspopup="dialog" onClick={onStartCoach}
+                className="min-h-11 w-full rounded-control bg-primary text-body font-semibold text-surface hover:bg-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                开始签前 3 分钟
+              </button>
+            )}
             {risks.length > 0 && (
               <div className="flex gap-2">
                 <button type="button" className={`${action} flex-1 bg-primary-light`} onClick={onShowAll}>查看全部 {risks.length} 条</button>

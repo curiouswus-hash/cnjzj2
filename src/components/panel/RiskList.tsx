@@ -30,6 +30,7 @@ type Props = {
   mobileLayout: boolean;
   afterFindings?: ReactNode;
   onExport?: () => void;
+  onStartCoach?: () => void;
   onLocate: (risk: RiskItem) => void;
   negotiationRequestId?: string | null;
   onNegotiate?: (risk: RiskItem) => void;
@@ -64,7 +65,7 @@ function groupFindings(dimensions: ReviewDimension[], risks: RiskItem[]) {
 
 const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
   { dimensions, risks, activeId, auditExpanded, mobileLayout, afterFindings, onLocate, onChallenge,
-    negotiationRequestId, onNegotiate, onNegotiationOpened, onExport },
+    negotiationRequestId, onNegotiate, onNegotiationOpened, onExport, onStartCoach },
   ref,
 ) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -288,10 +289,11 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
       )}
       {lastGroup && <PlanTree groups={displayGroups} activeId={activeGroupId} onNavigate={navigateToGroup} />}
       <div id="review-findings" ref={listRef} aria-live="polite" className={`min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] mobile:pb-3 ${auditExpanded ? 'pb-[200px]' : 'pb-[44px]'}`}>
-        {(complete || onExport) && (
+        {(complete || onExport || onStartCoach) && (
           <DecisionCard
             risks={risks}
             onExport={onExport}
+            onStartCoach={onStartCoach}
             onLocate={onLocate}
             onNegotiate={onNegotiate ?? ((risk) => showRisk(risk, 'audit'))}
             onShowAll={() => {

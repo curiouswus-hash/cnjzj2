@@ -13,6 +13,7 @@ import LeaseLedgerPanel from '@/components/panel/LeaseLedgerPanel';
 import ExportReportDialog from '@/components/panel/ExportReportDialog';
 import PrivacyShieldDialog from '@/components/panel/PrivacyShieldDialog';
 import RiskList, { type RiskListHandle } from '@/components/panel/RiskList';
+import SigningCoach from '@/components/panel/SigningCoach';
 import { useContractReview } from '@/components/panel/useContractReview';
 import { getReviewDecision } from '@/lib/challenge';
 import type { BaselineResult } from '@/lib/baseline/types';
@@ -183,6 +184,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
   const [privacyShield, setPrivacyShield] = useState(true);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [coachOpen, setCoachOpen] = useState(false);
   const [redaction, setRedaction] = useState<RedactionResult | null>(null);
   const [activeTab, setActiveTab] = useState<ReviewTab>('results');
   const [panelView, setPanelView] = useState<'review' | 'baseline' | 'ledger'>('review');
@@ -478,6 +480,19 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
           )}
         </div>
       </header>
+      {coachOpen && (
+        <SigningCoach
+          open={coachOpen}
+          risks={risks}
+          contractType={contractType}
+          fileName={doc?.fileName ?? fileName}
+          onClose={() => setCoachOpen(false)}
+          onLocate={(risk) => { setCoachOpen(false); locateRisk(risk); }}
+          onFinish={() => useReviewStore.getState().pushAudit({
+            type: 'system', message: '已完成签前 3 分钟核对', at: Date.now(),
+          })}
+        />
+      )}
       {exportOpen && canExport && (
         <ExportReportDialog
           onClose={() => setExportOpen(false)}
@@ -704,6 +719,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
                 <RiskList
                   ref={riskListRef}
                   onExport={canExport ? () => setExportOpen(true) : undefined}
+                  onStartCoach={canExport ? () => setCoachOpen(true) : undefined}
                   dimensions={dimensions}
                   risks={risks}
                   activeId={activeRiskId}
