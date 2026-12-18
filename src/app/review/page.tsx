@@ -507,6 +507,7 @@ function ReviewWorkspace({ id, file, extractScale, autostart, initialMode }: Rev
             risks,
             auditLog: useReviewStore.getState().auditLog,
             baseline: baselineData,
+            safety,
             privacy: {
               shieldEnabled: privacyShield,
               redactionCount: redaction ? totalRedactions(redaction) : 0,

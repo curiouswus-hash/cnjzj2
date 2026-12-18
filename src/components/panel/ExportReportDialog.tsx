@@ -138,7 +138,7 @@ export default function ExportReportDialog({ getInput, onClose }: Props) {
         <button type="button" onClick={close} aria-label="关闭导出弹窗"
           className={`min-h-11 rounded-control px-2 font-semibold text-primary hover:bg-primary-light ${focus}`}>关闭</button>
       </header>
-      <p id={descriptionId} className="leading-6 text-risk-info">报告包含合同原文、个人信息与审查结论，生成和保存均在本机完成，不会发送给模型；请妥善保管。</p>
+      <p id={descriptionId} className="leading-6 text-risk-info">报告包含审查结论和已有的安全体检结果，原文引句可能含个人信息。报告在本机生成和保存，不会发送给模型，请妥善保管。</p>
       <div className="mt-4 flex flex-col gap-2.5">
         <button type="button" className={`${button} border-primary bg-primary text-surface hover:bg-primary-dark`}
           onClick={() => exportReport('print')}>打印 / 另存为 PDF</button>

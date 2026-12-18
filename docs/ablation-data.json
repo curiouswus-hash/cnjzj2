@@ -1,0 +1,323 @@
+{
+  "generatedAt": "2026-12-18T07:04:06.038Z",
+  "model": "deepseek-flash",
+  "node": "v22.23.4",
+  "runs": [
+    {
+      "sample": "三方协议_四川版_已填.pdf",
+      "contractType": "tripartite",
+      "mode": "fast",
+      "pages": 4,
+      "total": 9,
+      "high": 3,
+      "medium": 6,
+      "info": 0,
+      "recall": {
+        "hit": 4,
+        "total": 5,
+        "rate": 0.8
+      },
+      "missed": [
+        "试用期六个月"
+      ],
+      "located": 9,
+      "locatedRate": 1,
+      "verified": 3,
+      "verifiedHigh": 3,
+      "withTools": 1,
+      "sameQuoteGroups": 1,
+      "warnings": 1,
+      "warningMessages": [
+        "模型未能按三段字数要求改写问题，请重试。"
+      ],
+      "parseIssues": 0,
+      "elapsedMs": 11048,
+      "attempts": 1
+    },
+    {
+      "sample": "三方协议_四川版_已填.pdf",
+      "contractType": "tripartite",
+      "mode": "deep",
+      "pages": 4,
+      "total": 13,
+      "high": 2,
+      "medium": 10,
+      "info": 1,
+      "recall": {
+        "hit": 5,
+        "total": 5,
+        "rate": 1
+      },
+      "missed": [],
+      "located": 13,
+      "locatedRate": 1,
+      "verified": 9,
+      "verifiedHigh": 2,
+      "withTools": 2,
+      "sameQuoteGroups": 1,
+      "warnings": 0,
+      "warningMessages": [],
+      "parseIssues": 0,
+      "elapsedMs": 14261,
+      "attempts": 1
+    },
+    {
+      "sample": "岗位实习协议_评测版.pdf",
+      "contractType": "internship",
+      "mode": "fast",
+      "pages": 1,
+      "total": 11,
+      "high": 3,
+      "medium": 8,
+      "info": 0,
+      "recall": {
+        "hit": 3,
+        "total": 3,
+        "rate": 1
+      },
+      "missed": [],
+      "located": 11,
+      "locatedRate": 1,
+      "verified": 3,
+      "verifiedHigh": 3,
+      "withTools": 1,
+      "sameQuoteGroups": 1,
+      "warnings": 0,
+      "warningMessages": [],
+      "parseIssues": 0,
+      "elapsedMs": 8169,
+      "attempts": 1
+    },
+    {
+      "sample": "岗位实习协议_评测版.pdf",
+      "contractType": "internship",
+      "mode": "deep",
+      "pages": 1,
+      "total": 7,
+      "high": 3,
+      "medium": 2,
+      "info": 2,
+      "recall": {
+        "hit": 3,
+        "total": 3,
+        "rate": 1
+      },
+      "missed": [],
+      "located": 7,
+      "locatedRate": 1,
+      "verified": 7,
+      "verifiedHigh": 3,
+      "withTools": 1,
+      "sameQuoteGroups": 0,
+      "warnings": 0,
+      "warningMessages": [],
+      "parseIssues": 0,
+      "elapsedMs": 9577,
+      "attempts": 1
+    },
+    {
+      "sample": "深圳保障性租赁住房合同.pdf",
+      "contractType": "lease",
+      "mode": "fast",
+      "pages": 19,
+      "total": 10,
+      "high": 1,
+      "medium": 8,
+      "info": 1,
+      "recall": null,
+      "missed": [],
+      "located": 10,
+      "locatedRate": 1,
+      "verified": 1,
+      "verifiedHigh": 1,
+      "withTools": 0,
+      "sameQuoteGroups": 0,
+      "warnings": 0,
+      "warningMessages": [],
+      "parseIssues": 0,
+      "elapsedMs": 8621,
+      "attempts": 1
+    },
+    {
+      "sample": "深圳保障性租赁住房合同.pdf",
+      "contractType": "lease",
+      "mode": "deep",
+      "pages": 19,
+      "total": 18,
+      "high": 0,
+      "medium": 12,
+      "info": 6,
+      "recall": null,
+      "missed": [],
+      "located": 18,
+      "locatedRate": 1,
+      "verified": 18,
+      "verifiedHigh": 0,
+      "withTools": 1,
+      "sameQuoteGroups": 0,
+      "warnings": 0,
+      "warningMessages": [],
+      "parseIssues": 0,
+      "elapsedMs": 17873,
+      "attempts": 1
+    }
+  ],
+  "deterministic": {
+    "baseline": {
+      "summary": {
+        "baselineName": "四川省普通高等学校毕业生就业协议书（空白示范文本）",
+        "baselineVersion": "四川省教育厅制",
+        "baselineSource": "samples/三方协议_四川版.pdf",
+        "added": 6,
+        "modified": 0,
+        "missing": 0,
+        "moreBurden": 6,
+        "lessBurden": 0,
+        "neutral": 0
+      },
+      "moreBurden": 6,
+      "diffs": [
+        {
+          "type": "added",
+          "direction": "more_burden",
+          "title": "新增1、服务期"
+        },
+        {
+          "type": "added",
+          "direction": "more_burden",
+          "title": "新增2、违约金"
+        },
+        {
+          "type": "added",
+          "direction": "more_burden",
+          "title": "新增3、试用期"
+        },
+        {
+          "type": "added",
+          "direction": "more_burden",
+          "title": "新增4、协议解除"
+        },
+        {
+          "type": "added",
+          "direction": "more_burden",
+          "title": "新增5、报到时间"
+        },
+        {
+          "type": "added",
+          "direction": "more_burden",
+          "title": "新增6、户口"
+        }
+      ]
+    },
+    "ledger": {
+      "extracted": {
+        "paymentCycle": "month",
+        "firstPayment": "signing",
+        "lateRatePerTenThousand": 3,
+        "depositMonthsCap": 2,
+        "depositReturnWorkdays": 10,
+        "checkoutDays": 30,
+        "monthlyRent": null,
+        "termMonths": null
+      },
+      "plan": {
+        "upfront": 9000,
+        "totalRent": 36000,
+        "lateFee30": 27,
+        "annualizedRatePercent": 10.95,
+        "endDate": "2027-12-31",
+        "nodes": [
+          {
+            "kind": "signing",
+            "label": "签约缴费"
+          },
+          {
+            "kind": "start",
+            "label": "起租日"
+          },
+          {
+            "kind": "payment",
+            "label": "支付租金"
+          },
+          {
+            "kind": "end",
+            "label": "到期日"
+          },
+          {
+            "kind": "depositReturn",
+            "label": "押金退还"
+          }
+        ]
+      }
+    },
+    "safety": {
+      "tripartite": 0,
+      "internship": 0,
+      "lease": 0,
+      "trapDemo": 5,
+      "trapDemoAlerts": [
+        {
+          "category": "fee",
+          "severity": "high",
+          "title": "要求缴纳培训费（疑似收费陷阱）"
+        },
+        {
+          "category": "id_document",
+          "severity": "high",
+          "title": "要求交存/扣押身份证等证件原件"
+        },
+        {
+          "category": "loan",
+          "severity": "high",
+          "title": "要求或诱导办理培训贷/分期"
+        },
+        {
+          "category": "overseas",
+          "severity": "high",
+          "title": "境外/高薪低门槛招聘，请高度警惕"
+        },
+        {
+          "category": "pyramid",
+          "severity": "high",
+          "title": "疑似传销/拉人头模式"
+        }
+      ]
+    },
+    "privacy": {
+      "tripartite": {
+        "total": 19,
+        "counts": [
+          "姓名 5",
+          "身份证 1",
+          "手机 4",
+          "邮箱 2",
+          "学号 2",
+          "住址 5"
+        ]
+      },
+      "internship": {
+        "total": 1,
+        "counts": [
+          "姓名 1"
+        ]
+      }
+    },
+    "calculators": {
+      "serviceTripartite": {
+        "applicable": false,
+        "referenceOnly": true,
+        "maxPenalty": 20000
+      },
+      "serviceLabor": {
+        "applicable": true,
+        "referenceOnly": false,
+        "maxPenalty": 20000
+      },
+      "lateRent": {
+        "applicable": true,
+        "referenceOnly": false,
+        "annualizedRatePercent": 10.95
+      }
+    }
+  }
+}

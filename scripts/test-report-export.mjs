@@ -61,6 +61,63 @@ test('Markdown and HTML use the decision card, active findings, tool scope and b
   assert.equal(formatTime(input.generatedAt), '2026-01-03 09:07');
 });
 
+test('three reminders populate the priority list in source order without a high finding', () => {
+  const risks = [30, 10, 20].map((start) => ({
+    ...medium, id: String(start), title: `条款${start}`, quoteRange: { start, end: start + 8 },
+  }));
+  const data = { ...input, risks };
+  for (const report of [buildReportMarkdown(data), buildReportHtml(data)]) {
+    const priority = report.split('签字前问对方')[0];
+    assert.match(priority, /建议先改的 3 条/);
+    assert.doesNotMatch(priority, /必须先改/);
+    assert.deepEqual(priority.match(/条款\d+/g), ['条款10', '条款20', '条款30']);
+  }
+  assert.deepEqual(JSON.parse(buildEvidenceJson(data)).decision.topFixes, [risks[1], risks[2], risks[0]]);
+});
+
+test('safety alerts use both warning levels, escape report text and preserve raw JSON', () => {
+  const alert = {
+    id: 'fee', category: 'fee', severity: 'high', title: '收费<风险>', reason: '先付费 & 后入职',
+    quote: '先交<script>培训费</script>', quoteRange: null, suggestion: '核对<img>凭证',
+  };
+  const safety = {
+    alerts: [alert, { ...alert, id: 'loan', category: 'loan', severity: 'medium', title: '分期付款' }],
+    high: 1, medium: 1, checked: ['收费', '分期'],
+  };
+  const data = { ...input, safety };
+  const md = buildReportMarkdown(data);
+  const html = buildReportHtml(data);
+  assert.match(md, /^## 安全提醒$/m);
+  assert.ok(html.includes('<section><h2>安全提醒</h2>'));
+  for (const report of [md, html]) {
+    for (const text of ['高度警惕 · 收费&lt;风险&gt;', '需要核实 · 分期付款', '原因：先付费 &amp; 后入职',
+      '先交&lt;script&gt;培训费&lt;/script&gt;', '建议：核对&lt;img&gt;凭证']) {
+      assert.ok(report.includes(text), text);
+    }
+    assert.doesNotMatch(report, /<script|<img|未发现常见/);
+  }
+  const evidence = JSON.parse(buildEvidenceJson(data));
+  assert.deepEqual(evidence.safety, safety);
+  assert.deepEqual(evidence.decision, getDecisionSummary(input.risks));
+});
+
+test('a completed safety check with no alerts includes its outcome and checked categories', () => {
+  const safety = { alerts: [], high: 0, medium: 0, checked: ['入职收费与押金'] };
+  const data = { ...input, safety };
+  for (const report of [buildReportMarkdown(data), buildReportHtml(data)]) {
+    assert.ok(report.includes('安全体检：未发现常见招聘/租房陷阱'));
+    assert.doesNotMatch(report, /安全提醒/);
+  }
+  assert.deepEqual(JSON.parse(buildEvidenceJson(data)).safety, safety);
+});
+
+test('legacy inputs omit safety entirely', () => {
+  for (const report of [buildReportMarkdown(input), buildReportHtml(input)]) {
+    assert.doesNotMatch(report, /安全提醒|安全体检/);
+  }
+  assert.ok(!Object.hasOwn(JSON.parse(buildEvidenceJson(input)), 'safety'));
+});
+
 test('groups sort by source position, retaining ties and the input order for JSON', () => {
   const risks = [info, high, { ...high, id: 'tie' }, { ...high, id: 'early', quoteRange: medium.quoteRange },
     { ...high, id: 'last', quoteRange: null }, medium];

@@ -27,10 +27,22 @@ test('decision thresholds include three reminders even without a high finding', 
     const result = getDecisionSummary(rows);
     assert.deepEqual([result.level, result.label, result.high, result.medium, result.info], [level, label, high, medium, info]);
     assert.equal(result.high + result.medium + result.info, rows.length);
-    assert.equal(result.topFixes.length, level === 'care' ? medium : Math.min(3, high));
+    assert.equal(result.topFixes.length, Math.min(3, high || medium));
     if (level === 'revise') assert.ok(result.summary.includes(`有 ${high + medium} 处`));
   }
 });
+
+for (const count of [3, 4]) {
+  test(`without high findings, ${count} reminders prioritize up to three by source position`, () => {
+    const reminders = [30, 10, 20, 40].slice(0, count).map((start) => risk('medium', start,
+      start === 10 ? { confidence: 'low' } : { confidence: 'high', requiredKeyword: '期限' }));
+    const result = getDecisionSummary(Object.freeze([risk('info'), ...reminders]));
+    assert.equal(result.level, 'revise');
+    assert.deepEqual([result.high, result.medium, result.info], [0, count, 1]);
+    assert.equal(result.summary, `有 ${count} 处建议先改再签，改完再落笔更稳妥。`);
+    assert.deepEqual(result.topFixes, [reminders[1], reminders[2], reminders[0]]);
+  });
+}
 
 test('excludes retractions including those in history but counts pending challenges', () => {
   const active = risk('medium', 4, { status: 'challenged' });

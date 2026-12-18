@@ -5,6 +5,7 @@
   "scripts": {
     "mcp": "tsx mcp-server/index.ts",
     "test:mcp": "node scripts/test-mcp.mjs",
+    "eval:ablation": "node scripts/eval-ablation.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

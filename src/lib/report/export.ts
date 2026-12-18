@@ -1,6 +1,7 @@
 import type { BaselineDiff, BaselineResult } from '@/lib/baseline/types';
 import { getReviewDecision } from '@/lib/challenge';
-import { getDecisionSummary } from '@/lib/review-summary';
+import { getDecisionSummary, getFixesTitle } from '@/lib/review-summary';
+import type { SafetyReport } from '@/lib/safety/scam-check';
 import type { AuditEntry, ReviewMode, RiskItem, ToolTrace } from '@/lib/types';
 
 export type ReportInput = {
@@ -12,10 +13,13 @@ export type ReportInput = {
   risks: RiskItem[];
   auditLog: AuditEntry[];
   baseline?: BaselineResult | null;
+  safety?: SafetyReport;
   privacy: { shieldEnabled: boolean; redactionCount: number; stats?: Record<string, number> };
 };
 
 const levels = { high: '高危', medium: '提示', info: '说明' };
+const safetyLevels = { high: '高度警惕', medium: '需要核实' };
+const noAlerts = '安全体检：未发现常见招聘/租房陷阱';
 const verification = {
   supported: '逐句核验通过',
   weak: '部分超出引文（已降为提示）',
@@ -87,7 +91,7 @@ export function buildReportModel(input: ReportInput) {
   const activeRisks = input.risks.filter((risk) => getReviewDecision(risk) !== 'retract');
   const retractedCount = input.risks.length - activeRisks.length;
   const decision = getDecisionSummary(input.risks);
-  const { high, medium, info, topFixes } = decision;
+  const { high, medium, info } = decision;
   const groups = (['high', 'medium', 'info'] as const).map((level) => {
     const items = activeRisks.filter((risk) => risk.level === level)
       .sort((a, b) => (a.quoteRange?.start ?? Infinity) - (b.quoteRange?.start ?? Infinity))
@@ -105,7 +109,8 @@ export function buildReportModel(input: ReportInput) {
       `隐私护盾：${shieldEnabled ? `已在本机脱敏 ${redactionCount} 处` : '未开启'}`,
     ],
     counts: `高危 ${high} 条 / 提示 ${medium} 条 / 说明 ${info} 条（另有 ${retractedCount} 条已撤回，未计入）`,
-    fixesTitle: decision.level === 'revise' ? `必须先改的 ${topFixes.length} 条` : '建议先确认',
+    fixesTitle: getFixesTitle(decision),
+    safety: input.safety,
     checklist: groups.flatMap(({ items }) => items.map(({ checklist }) => checklist)),
     baselineSummary: summary
       ? `${summary.baselineName}（${summary.baselineVersion}） · 新增 ${summary.added} / 改写 ${summary.modified} / 缺失 ${summary.missing} · 更不利 ${summary.moreBurden}`
@@ -119,12 +124,12 @@ export function buildReportModel(input: ReportInput) {
 
 export function buildEvidenceJson(input: ReportInput): string {
   const { fileName, pageCount, totalPages = pageCount, mode, privacy, auditLog, baseline } = input;
-  const { decision, activeRisks, retractedCount } = buildReportModel(input);
+  const { decision, activeRisks, retractedCount, safety } = buildReportModel(input);
   return JSON.stringify({
     schema: 'pre-sign-review-evidence/v1',
     generatedAt: new Date(input.generatedAt).toISOString(),
     contract: { fileName, pageCount, totalPages, mode },
-    privacy, decision, risks: activeRisks, retractedCount, baseline: baseline ?? null, auditLog, disclaimer,
+    privacy, decision, risks: activeRisks, retractedCount, baseline: baseline ?? null, safety, auditLog, disclaimer,
   }, null, 2);
 }
 
@@ -160,8 +165,18 @@ export function buildReportMarkdown(input: ReportInput): string {
     ));
   }
   lines.push('### 签字前问对方的 3 个问题', '',
-    ...decision.questions.map((question, i) => `${i + 1}. ${question}`), '',
-    '## 二、修改清单（可直接发给对方）', '',
+    ...decision.questions.map((question, i) => `${i + 1}. ${question}`), '');
+  if (model.safety?.alerts.length) {
+    lines.push('## 安全提醒', '');
+    model.safety.alerts.forEach(({ severity, title, reason, quote, suggestion }) => lines.push(
+      `### ${safetyLevels[severity]} · ${markdown(title)}`, '',
+      `- 原因：${markdown(reason)}`, '- 原文：', '', blockquote(quote, '  '), '',
+      `- 建议：${markdown(suggestion)}`, '',
+    ));
+  } else if (model.safety) {
+    lines.push(noAlerts, '');
+  }
+  lines.push('## 二、修改清单（可直接发给对方）', '',
     ...checklist.map((item) => `- [ ] ${markdown(item).replaceAll('\n', ' ')}`));
   if (!checklist.length) lines.push('暂无需要修改的条款。');
   lines.push('', '## 三、风险明细', '');
@@ -238,6 +253,18 @@ function riskHtml({ risk, verification, tools, basis, review }: ReturnType<typeo
   </article>`;
 }
 
+function safetyHtml(safety?: SafetyReport) {
+  if (!safety) return '';
+  if (!safety.alerts.length) return `<p>${noAlerts}</p>`;
+  return `<section><h2>安全提醒</h2>${safety.alerts.map(({ severity, title, reason, quote, suggestion }) =>
+    `<article class="risk ${escapeHtml(severity)}">
+      <h3>${safetyLevels[severity]} · ${escapeHtml(title)}</h3>
+      <p>原因：${escapeHtml(reason)}</p>
+      <blockquote>原文：${escapeHtml(quote)}</blockquote>
+      <p>建议：${escapeHtml(suggestion)}</p>
+    </article>`).join('')}</section>`;
+}
+
 export function buildReportHtml(input: ReportInput): string {
   const model = buildReportModel(input);
   const { decision, groups, checklist } = model;
@@ -260,7 +287,7 @@ export function buildReportHtml(input: ReportInput): string {
 </section>
 ${fixes ? `<h3>${escapeHtml(model.fixesTitle)}</h3><ol>${fixes}</ol>` : ''}
 <h3>签字前问对方的 3 个问题</h3>
-<ol>${decision.questions.map((question) => `<li>${escapeHtml(question)}</li>`).join('')}</ol>
+<ol>${decision.questions.map((question) => `<li>${escapeHtml(question)}</li>`).join('')}</ol>${safetyHtml(model.safety)}
 <h2>二、修改清单（可直接发给对方）</h2>
 ${checklist.length ? `<ul class="checklist">${checklist.map((item) => `<li class="pre">☐　${escapeHtml(item)}</li>`).join('')}</ul>` : '<p>暂无需要修改的条款。</p>'}
 <h2>三、风险明细</h2>

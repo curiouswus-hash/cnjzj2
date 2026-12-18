@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { buildRebuttals, buildSigningChecklist, formatCountdown } from '@/lib/coach/rebuttals';
-import { getDecisionSummary, type DecisionSummary } from '@/lib/review-summary';
+import { getDecisionSummary, getFixesTitle, type DecisionSummary } from '@/lib/review-summary';
 import type { ContractType, RiskItem } from '@/lib/types';
 
 type Props = {
@@ -99,7 +99,7 @@ function Conclusion({ decision, onLocate }: { decision: DecisionSummary; onLocat
       </div>
       {topFixes.length ? (
         <>
-          <h3 className={`${heading} mt-5`}>{high ? `必须先改的 ${topFixes.length} 条` : '建议先确认'}</h3>
+          <h3 className={`${heading} mt-5`}>{getFixesTitle(decision)}</h3>
           <ol className="divide-y divide-border">
             {topFixes.map((risk) => (
               <li key={risk.id} className="flex items-center gap-2 py-3">

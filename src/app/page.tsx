@@ -1,4 +1,5 @@
 import Image from 'next/image';
+import Link from 'next/link';
 import LegalScopeNote from '@/components/legal/LegalScopeNote';
 import ProductPreview from '@/components/home/ProductPreview';
 import SampleContracts from '@/components/home/SampleContracts';
@@ -89,9 +90,9 @@ export default function HomePage() {
                 <h2 className="text-heading-lg font-bold">已签三方？入职前再核对一次</h2>
                 <p className="mt-2 leading-6 text-risk-info">对比三方协议与劳动合同，看看薪资、试用期、服务期、违约金、户口有没有缩水或新增负担。</p>
               </div>
-              <a href="/promise-check" className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-[10px] bg-primary px-5 font-semibold text-white hover:bg-primary-dark">
+              <Link href="/promise-check" className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-[10px] bg-primary px-5 font-semibold text-white hover:bg-primary-dark">
                 核对三方承诺 <span aria-hidden="true">→</span>
-              </a>
+              </Link>
             </section>
           </div>
         </div>

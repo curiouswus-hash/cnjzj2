@@ -51,6 +51,11 @@ function byLocation(a: RiskItem, b: RiskItem) {
   return (a.quoteRange?.start ?? Infinity) - (b.quoteRange?.start ?? Infinity);
 }
 
+export function getFixesTitle({ high, level, topFixes }: DecisionSummary) {
+  if (high > 0) return `必须先改的 ${topFixes.length} 条`;
+  return level === 'revise' ? `建议先改的 ${topFixes.length} 条` : '建议先确认';
+}
+
 export function getDecisionSummary(risks: RiskItem[]): DecisionSummary {
   const current = risks.filter((risk) => getReviewDecision(risk) !== 'retract');
   const urgent = current.filter(({ level }) => level === 'high');
@@ -59,13 +64,20 @@ export function getDecisionSummary(risks: RiskItem[]): DecisionSummary {
   const medium = reminders.length;
   const counts = { high, medium, info: current.length - high - medium, questions: questionsFor(current) };
 
-  if (high || medium >= 3) {
+  if (high) {
     return {
       ...counts, level: 'revise', label: '改完再签',
       summary: `有 ${high + medium} 处可能让你多承担费用或失去选择权，建议先改再签。`,
       topFixes: urgent.sort((a, b) => evidenceRank[b.confidence] - evidenceRank[a.confidence]
         || Number(!!b.requiredKeyword) - Number(!!a.requiredKeyword)
         || byLocation(a, b)).slice(0, 3),
+    };
+  }
+  if (medium >= 3) {
+    return {
+      ...counts, level: 'revise', label: '改完再签',
+      summary: `有 ${medium} 处建议先改再签，改完再落笔更稳妥。`,
+      topFixes: reminders.sort(byLocation).slice(0, 3),
     };
   }
   if (medium) {

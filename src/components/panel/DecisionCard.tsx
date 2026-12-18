@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getDecisionSummary } from '@/lib/review-summary';
+import { getDecisionSummary, getFixesTitle } from '@/lib/review-summary';
 import type { RiskItem } from '@/lib/types';
 
 type Props = {
@@ -22,7 +22,8 @@ const tones = {
 const action = 'min-h-11 rounded-control px-1.5 font-semibold text-primary enabled:hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:text-ink3';
 
 export default function DecisionCard({ risks, onLocate, onNegotiate, onShowAll, onShowHigh, onExport, onStartCoach }: Props) {
-  const { level, label, summary, high, medium, info, topFixes, questions } = getDecisionSummary(risks);
+  const decision = getDecisionSummary(risks);
+  const { level, label, summary, high, medium, info, topFixes, questions } = decision;
   const [feedback, setFeedback] = useState('');
 
   useEffect(() => {
@@ -58,7 +59,7 @@ export default function DecisionCard({ risks, onLocate, onNegotiate, onShowAll, 
         {topFixes.length > 0 && (
           <>
             <h4 className="pt-2.5 text-body font-semibold text-primary-dark">
-              {level === 'revise' ? `必须先改的 ${topFixes.length} 条` : '建议先确认'}
+              {getFixesTitle(decision)}
             </h4>
             <ol className="divide-y divide-border">
               {topFixes.map((risk, index) => (
