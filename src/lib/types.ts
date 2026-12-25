@@ -1,3 +1,5 @@
+import type { OcrPageMeta } from './ocr/blocks';
+
 export type Rect = { page: number; x: number; y: number; w: number; h: number };
 
 export type TextBlock = {
@@ -24,7 +26,10 @@ type ReviewFileData = { fileName: string; fileBuffer: ArrayBuffer };
 export type SourceMode = 'pdf' | 'image';
 
 export type PhotoPage = { fileBuffer: ArrayBuffer; width: number; height: number };
-export type PhotoLocation = { approxPage: number; approxPercent: number };
+export type PhotoRegion = { approxPage: number; approxSourcePage?: number; top: number; bottom: number; percent: number };
+export type PhotoLocation = { approxPage: number; approxSourcePage?: number; approxPercent: number; regions?: PhotoRegion[] };
+
+export type PhotoAmountConflict = { first: number; second: number; kind: 'repeat' | 'boundary'; message: string };
 
 export type PhotoReviewFile = ReviewFileData & {
   image: {
@@ -36,6 +41,10 @@ export type PhotoReviewFile = ReviewFileData & {
     additionalPages?: PhotoPage[];
     // Page numbers in the capture list when recognition started.
     failedPages?: number[];
+    filteredBlocks?: number;
+    sourcePages?: number[];
+    amountConflicts?: PhotoAmountConflict[];
+    pageMetas?: (OcrPageMeta | null)[];
   };
 };
 
@@ -65,7 +74,10 @@ export type ReviewDimension = Dimension & {
   error?: string;
 };
 
-export type ReviewPlanWithProgress = Omit<ReviewPlan, 'dimensions'> & { dimensions: ReviewDimension[] };
+export type ReviewPlanWithProgress = Omit<ReviewPlan, 'dimensions'> & {
+  dimensions: ReviewDimension[];
+  manualType?: boolean;
+};
 
 export type RiskLevel = 'high' | 'medium' | 'info';
 export type NegotiationTone = 'firm' | 'soft';
@@ -82,6 +94,7 @@ export type ChallengeHistoryEntry = {
 };
 
 export type Statute = {
+  tags?: string[];
   code: string;
   article: string;
   text: string;
@@ -139,7 +152,9 @@ export type RiskItem = {
   quote: string;
   quoteRange: { start: number; end: number } | null;
   approxPage?: number;
+  approxSourcePage?: number;
   approxPercent?: number;
+  approxRegions?: PhotoRegion[];
   requiredKeyword?: string;
   statute: Statute | null;
   issue: string;

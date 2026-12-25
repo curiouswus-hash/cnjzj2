@@ -18,7 +18,7 @@ export const viewport: Viewport = { viewportFit: 'cover' };
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="zh-CN">
-      <body className="bg-page font-sans text-body">{children}</body>
+      <body className="bg-page font-sans text-body text-ink">{children}</body>
     </html>
   );
 }

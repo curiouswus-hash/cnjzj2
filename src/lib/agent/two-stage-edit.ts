@@ -76,8 +76,17 @@ function isCompleteAnchor(fullText: string, range: Range, anchor: string): boole
     || numbered && endOfListItem.test(anchor) && /^\s*\r?\n/u.test(after);
 }
 
+export const failedEditAdvice = '该条建议未通过试改复核，请结合原文与对方协商修改，并把最终改法写回合同。';
+
+export function humanizeEditProblem(reason: string): string {
+  if (reason.includes('锚点不是完整原句或条项')) return '修改位置不是完整句子或条项，需要人工确认改哪里';
+  if (reason.includes('待协商事项过长')) return '需要双方确认的事项过多';
+  if (reason.includes('改文引入未确定的')) return '改法里还有需要双方确认的参数';
+  return '试改未通过复核，需要人工确认修改范围';
+}
+
 function invalid(reason: string): PreparedEdit {
-  return { status: 'invalid', reason, advice: `修改建议待核对。${reason}。` };
+  return { status: 'invalid', reason, advice: failedEditAdvice };
 }
 
 function oneOccurrence(text: string, target: string): boolean {
@@ -162,8 +171,7 @@ export function prepareReviewEdit(fullText: string, proposal: unknown, quoteRang
   if (operation === 'negotiate' || negotiationItems.length || missingParameters.length) {
     const items = [...new Set([...decisions, ...missingParameters])];
     if (!items.length) return invalid('没有列出需要协商的具体事项');
-    const description = anchorDescription(compactAnchor, contract.compact, 70);
-    const advice = `待协商。${description || '引文'}涉及的待决定事项包括${items.join('、')}。请将双方确认的参数写入对应条款。`;
+    const advice = `待协商。需要双方确认：${items.join('、')}。请协商后写入对应条款。`;
     const reason = operation === 'negotiate' ? undefined
       : `改文引入未确定的${items.join('、')}。若能用现有条件或明确程序处理这项风险，改用该条文，否则列出具体待协商事项。`;
     return RiskDraftSchema.shape.advice.safeParse(advice).success ? { status: 'negotiate', advice, reason }

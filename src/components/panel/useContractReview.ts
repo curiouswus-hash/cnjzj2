@@ -6,14 +6,16 @@ import { otherReviewDimension, selfCheckDimension } from '@/lib/agent/plan-rules
 import { challengeLimitMessage, formatChallengeAuditMessage, maxChallengeCount, normalizeChallengeText } from '@/lib/challenge';
 import { NDJSON_CONTENT_TYPE, parseNdjsonStream } from '@/lib/llm/ndjson';
 import { ChallengeResponseSchema, normalizeRiskDraft, RiskDraftSchema, RiskItemSchema } from '@/lib/llm/schema';
-import { getPhotoLocation } from '@/lib/ocr/locate';
+import { focusQuoteRange, getPhotoLocation, markUnlocatablePhotoHigh, riskPhotoFields } from '@/lib/ocr/locate';
 import { locateQuote } from '@/lib/pdf/locate';
 import { reviewPageStarts } from '@/lib/pdf/quote-match';
 import { applyMapping, followUpMapping, maskDeep, maskText, redactionCounts, restoreDeep, restoreText, totalRedactions, type RedactionMapping } from '@/lib/privacy/redact';
 import { getRedaction, peekRedaction } from '@/lib/privacy/session';
+import { filterFindingStatutes } from '@/lib/review-output';
 import { emptyReview, useReviewStore } from '@/lib/store/review';
 import { writeReviewSnapshot } from '@/lib/store/review-cache';
-import type { AuditEntry, DocIndex, ReviewDimension, ReviewFile, ReviewMode, ReviewPlan, ReviewPlanWithProgress, RiskItem, StatuteSearchTrace } from '@/lib/types';
+import type { AuditEntry, ContractType, DocIndex, ReviewDimension, ReviewFile, ReviewMode, ReviewPlan, ReviewPlanWithProgress, RiskItem, StatuteSearchTrace } from '@/lib/types';
+import { isPendingHigh, pendingHighLabel } from '@/lib/review-summary';
 
 const emptyDimensions: ReviewDimension[] = [];
 const BatchRiskSchema = RiskDraftSchema.extend({
@@ -100,18 +102,20 @@ function toRiskItem(data: z.infer<typeof BatchRiskSchema>, id: string, doc: DocI
     dimensionId, level, exaggerated, title, quote, issue, advice, statute, requiredKeyword,
     quoteRange: range, verification, retrieval,
   } = restored;
-  const quoteRange = !mapping && range && range.end <= doc.fullText.length && doc.fullText.slice(range.start, range.end) === quote
-    ? range : locateQuote(doc, quote, { exactOnly: true });
+  const quoteRange = file.image
+    ? locateQuote(doc, quote, { exactOnly: true })
+    : !mapping && range && range.end <= doc.fullText.length && doc.fullText.slice(range.start, range.end) === quote
+      ? range : locateQuote(doc, quote, { exactOnly: true });
   const { confidence } = normalizeRiskDraft({ ...restored, quoteRange, dimensionId });
-  return {
+  return markUnlocatablePhotoHigh({
     id, dimensionId, level, exaggerated, title, quote, issue, advice, confidence, requiredKeyword,
     verification, retrieval, tools: restored.tools, statute: statute ?? null,
     quoteRange,
-    ...(file.image ? getPhotoLocation(file, doc.blocks, quoteRange) : undefined),
+    ...(file.image ? riskPhotoFields(getPhotoLocation(file, doc.blocks, focusQuoteRange(quote, quoteRange))) : undefined),
     status: 'proposed',
     challengeCount: 0,
     challengeHistory: [],
-  };
+  }, !!file.image);
 }
 
 export function useContractReview(id: string, file: ReviewFile, pdfScale: number, onRisk: (risk: RiskItem) => void) {
@@ -140,7 +144,7 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
     });
   }
 
-  async function start(doc: DocIndex, mode: ReviewMode = 'deep') {
+  async function start(doc: DocIndex, mode: ReviewMode = 'deep', contractTypeOverride?: ContractType) {
     const current = useReviewStore.getState();
     if (current.reviewId !== id || current.file !== file || controller.current || challengeRequests.current.size > 0 || !doc.fullText.trim()) return;
     const run = new AbortController();
@@ -158,7 +162,11 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
       recordAudit('system', redaction
         ? `隐私护盾：已在本机脱敏 ${totalRedactions(redaction)} 处${countsText ? '（' + countsText + '）' : ''}，审查模型只收到脱敏文字`
         : '隐私护盾已关闭，合同原文将发送给模型');
-      const planResponse = await postJson('/api/plan', { fullText: requestText }, signal);
+      const planResponse = await postJson('/api/plan', {
+        fullText: requestText,
+        ...(contractTypeOverride ? { contractType: contractTypeOverride } : {}),
+        fileName: file.image?.sourceFileName ?? doc.fileName,
+      }, signal);
       const { data: plan, error } = await planResponse.json() as { data?: ReviewPlan; error?: string };
       if (!planResponse.ok || !plan) throw new Error(error ?? '生成审查计划失败，请重试。');
       if (cancelled()) return;
@@ -170,9 +178,18 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
       recordAudit('system', mode === 'deep' ? '审查模式：深度（两阶段核验）' : '审查模式：快速（七维并行）');
       recordAudit('system', `已准备 ${plan.dimensions.length} 个审查维度，开始审查合同`);
       const reviewResponse = await postJson('/api/review', {
+        source: file.image ? 'image' : 'pdf',
         fullText: requestText, contractType, mode, dimensions: plan.dimensions,
         ...(redaction ? {} : { pageStarts: reviewPageStarts(doc.blocks) }),
       }, signal, NDJSON_CONTENT_TYPE);
+      if (!reviewResponse.ok) {
+        const payload = await reviewResponse.json().catch(() => null) as { error?: unknown } | null;
+        const status = reviewResponse.status;
+        const message = typeof payload?.error === 'string' && payload.error
+          ? payload.error
+          : status >= 500 ? `模型服务暂时异常（${status}），请稍后重试。` : `审查请求失败（${status}），请检查后重试。`;
+        throw new Error(message);
+      }
       if (!reviewResponse.body) throw new Error('审查响应为空。');
 
       const counts = new Map(dimensions.map(({ id }) => [id, 0]));
@@ -203,15 +220,17 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
         const { dimensionId } = parsed.data;
         const count = (counts.get(dimensionId) ?? 0) + 1;
         counts.set(dimensionId, count);
-        const risk = toRiskItem(parsed.data, `${dimensionId}-${count}`, doc, file, redaction?.mapping);
+        const risk = filterFindingStatutes(
+          toRiskItem(parsed.data, `${dimensionId}-${count}`, doc, file, redaction?.mapping), contractType,
+        );
         useReviewStore.setState(({ plan, risks }) => ({
           risks: [...risks, risk],
           plan: plan && {
             ...plan, dimensions: plan.dimensions.map((dimension) => dimension.id === dimensionId ? { ...dimension, count } : dimension),
           },
         }));
-        const label = { high: '高危', medium: '提示', info: '说明' }[risk.level];
-        recordAudit('risk', `新增${label}结论「${risk.title}」`, { dimensionId, riskId: risk.id });
+        const label = isPendingHigh(risk) ? pendingHighLabel : { high: '高危结论', medium: '提示结论', info: '说明结论' }[risk.level];
+        recordAudit('risk', `新增${label}「${risk.title}」`, { dimensionId, riskId: risk.id });
         onRisk(risk);
       }
 
@@ -222,6 +241,7 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
       if (cancelled()) return;
       const completedPlan: ReviewPlanWithProgress = {
         contractType,
+        manualType: !!contractTypeOverride,
         dimensions: dimensions.map((dimension) => ({
           ...dimension, ...acknowledged.get(dimension.id), count: counts.get(dimension.id) ?? 0, status: 'done',
         })),
@@ -291,9 +311,10 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
 
       const { decision, reason: reply, newStatute } = restoreDeep(result.data, mapping);
       const upheld = decision === 'uphold';
+      const checked = filterFindingStatutes({ ...risk, review: { reason: reply, newStatute } }, contractType);
       updateRisk(riskId, {
         status: upheld ? 'upheld' : 'retracted',
-        review: { reason: reply, newStatute },
+        review: checked.review,
         challengeCount: order,
         challengeHistory: [...history, { order, reason: submittedReason, decision, reply }],
       });
@@ -315,5 +336,5 @@ export function useContractReview(id: string, file: ReviewFile, pdfScale: number
     }));
   }
 
-  return { phase, dimensions, risks, planError, historyError, start, submitChallenge };
+  return { phase, dimensions, risks, planError, historyError, setHistoryError, start, submitChallenge };
 }

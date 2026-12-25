@@ -6,6 +6,7 @@ export type BaselineClause = {
   article: string;
   title: string;
   text: string;
+  quoteRange?: ContractClause['quoteRange'];
 };
 
 export type Baseline = {
@@ -33,7 +34,7 @@ export type BaselineDiff = {
   confidence: 'high' | 'medium';
   title: string;
   reason: string;
-  baselineClause?: Pick<BaselineClause, 'id' | 'article' | 'text'>;
+  baselineClause?: Pick<BaselineClause, 'id' | 'article' | 'text' | 'quoteRange'>;
   userClause?: Omit<ContractClause, 'section'>;
   segments: DiffSegment[];
 };

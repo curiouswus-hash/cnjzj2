@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import type { CompareStatus, PromiseComparison, PromiseRow, PromiseSeverity, PromiseTerm } from '@/lib/promise/types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { copyText } from '@/lib/clipboard';
+import { createEvidenceLocator } from '@/lib/promise/location';
+import type { DocIndex } from '@/lib/types';
+import { promiseStatusLabel } from '@/lib/promise/compare';
+import type { PromiseComparison, PromiseRow, PromiseSeverity, PromiseTerm } from '@/lib/promise/types';
 
-const statuses: Record<CompareStatus, string> = {
-  match: '一致', better: '更好', different: '不一致', downgrade: '可能缩水',
-  missing: '劳动合同缺失', new_burden: '新增负担', unknown: '未明确',
-};
 const colors = {
   high: 'bg-risk-high-bg text-risk-high',
   medium: 'bg-risk-medium-bg text-risk-medium',
@@ -13,33 +13,50 @@ const colors = {
 };
 const order: PromiseSeverity[] = ['high', 'medium', 'info', 'none'];
 
-function Evidence({ title, term }: { title: string; term: PromiseTerm }) {
+type Locators = Record<'tripartite' | 'labor', ReturnType<typeof createEvidenceLocator>>;
+
+function Evidence({ title, term, location }: { title: string; term: PromiseTerm; location: string }) {
   return (
     <div className="min-w-0">
       <h4 className="mb-1 text-[13px] text-risk-info">{title}</h4>
       <p className="text-heading-sm font-semibold">{term.value || <span className="font-normal text-risk-info">未约定/未写明</span>}</p>
-      {term.quote ? (
-        <blockquote className="mt-2 border-l-2 border-quote-line bg-quote px-3 py-2 leading-6 text-risk-info">{term.quote}</blockquote>
-      ) : term.value && <p className="mt-2 text-[13px] text-risk-medium">未定位到原文</p>}
+      <p className="mt-1 text-balance text-[13px] text-risk-info mobile:text-auxiliary mobile:tracking-tight">{location ? `原文位置：${location}` : '未定位到原文'}</p>
     </div>
   );
 }
 
-function ComparisonCard({ row }: { row: PromiseRow }) {
+function Quote({ title, term }: { title: string; term: PromiseTerm }) {
+  return (
+    <div className="min-w-0">
+      <p className="mb-1 font-semibold">{title}</p>
+      <blockquote className="whitespace-pre-wrap border-l-2 border-quote-line pl-3">{term.quote}</blockquote>
+      {!term.quote && <p>未定位到原文</p>}
+    </div>
+  );
+}
+
+function ComparisonCard({ row, locate }: { row: PromiseRow; locate: Locators }) {
   const positive = row.status === 'match' || row.status === 'better';
   return (
     <article className="rounded-surface border border-border bg-white p-5 mobile:p-4">
-      <header className="flex items-center gap-3">
-        <h3 className="text-heading-md font-bold">{row.label}</h3>
+      <header className="flex flex-wrap items-center gap-2">
+        <h3 className="text-heading-sm font-semibold">{row.label}</h3>
         <span className={`rounded-control px-2.5 py-1 text-[13px] font-semibold ${positive ? 'bg-success-bg text-success' : colors[row.severity]}`}>
-          {statuses[row.status]}
+          {promiseStatusLabel(row)}
         </span>
       </header>
-      <div className="my-4 grid gap-4 md:grid-cols-2 md:gap-7">
-        <Evidence title="三方协议" term={row.tripartite} />
-        <Evidence title="劳动合同" term={row.labor} />
+      <div className="my-3 grid grid-cols-2 gap-3 md:gap-7">
+        <Evidence title="三方协议" term={row.tripartite} location={locate.tripartite(row.tripartite.quote)} />
+        <Evidence title="劳动合同" term={row.labor} location={locate.labor(row.labor.quote)} />
       </div>
-      <p className={`border-t border-border pt-3 leading-6 ${row.severity === 'high' ? 'text-risk-high' : 'text-risk-info'}`}>{row.explanation}</p>
+      <p className={`leading-6 ${row.severity === 'high' ? 'text-risk-high' : row.severity === 'medium' ? 'text-risk-medium' : 'text-risk-info'}`}>{row.explanation}</p>
+      <details className="mt-2 text-[13px] leading-6 text-risk-info">
+        <summary className="w-fit cursor-pointer font-semibold text-primary hover:underline mobile:min-h-11 mobile:py-2.5">查看原文依据</summary>
+        <div className="mt-2 grid gap-3 md:grid-cols-2 md:gap-7">
+          <Quote title="三方协议" term={row.tripartite} />
+          <Quote title="劳动合同" term={row.labor} />
+        </div>
+      </details>
     </article>
   );
 }
@@ -50,12 +67,8 @@ function Questions({ questions }: { questions: string[] }) {
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(questions.map((q, i) => `${i + 1}. ${q}`).join('\n'));
-      setFeedback('已复制');
-    } catch {
-      setFeedback('复制失败，请手动复制');
-    }
+    const success = await copyText(questions.map((q, i) => `${i + 1}. ${q}`).join('\n'));
+    setFeedback(success ? '已复制' : '复制失败，请手动复制');
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setFeedback(''), 1500);
   }
@@ -77,26 +90,43 @@ function Questions({ questions }: { questions: string[] }) {
   );
 }
 
-export default function Results({ comparison }: { comparison: PromiseComparison }) {
-  const { rows, headline, high, medium, info, questions } = comparison;
+export default function Results({ comparison, tripartite, labor }: { comparison: PromiseComparison; tripartite?: DocIndex; labor?: DocIndex }) {
+  const locate = useMemo(() => ({
+    tripartite: createEvidenceLocator(tripartite), labor: createEvidenceLocator(labor),
+  }), [tripartite, labor]);
+  const { rows, headline, high, medium, info, none, unclear, questions } = comparison;
+  const matched = none - unclear;
+  const adviceStart = headline.indexOf('，') + 1;
   const sorted = [...rows].sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
+  const priority = sorted.filter(row => row.severity === 'high' || row.severity === 'medium');
+  const others = sorted.filter(row => row.severity !== 'high' && row.severity !== 'medium');
   return (
     <div className="[overflow-wrap:anywhere]">
       <section className="rounded-surface border border-border bg-white p-6 mobile:p-4">
-        <h2 className="text-balance text-[22px] font-bold leading-snug mobile:text-heading-lg">{headline}</h2>
-        <div className="my-4 flex flex-wrap items-center gap-2 font-semibold mobile:my-2 mobile:gap-1 mobile:text-[13px] mobile:[&_span]:px-2">
-          <span className={`rounded-control px-3 py-1.5 ${colors.high}`}>高危 {high}</span>
-          <span className={`rounded-control px-3 py-1.5 ${colors.medium}`}>需核对 {medium}</span>
-          <span className={`rounded-control px-3 py-1.5 ${colors.info}`}>说明 {info}</span>
-          {questions.length > 0 && <a href="#questions" className="ml-auto inline-flex min-h-11 items-center text-primary hover:underline">查看 HR 问题 ↓</a>}
+        <h2 className="text-[22px] font-bold leading-snug mobile:text-heading-lg">
+          {headline.slice(0, adviceStart)}<span className="inline-block">{headline.slice(adviceStart)}</span>
+        </h2>
+        <div className="my-2 flex flex-wrap items-center justify-between gap-x-4 mobile:text-[13px]">
+          <p>高危 <strong className="text-risk-high">{high}</strong> · 需核对 <strong className="text-risk-medium">{medium}</strong> · 说明 <strong className="text-risk-info">{info}</strong>{matched > 0 && <> · 一致 <strong className="text-success">{matched}</strong></>}{unclear > 0 && <> · 未写明 <strong className="text-risk-info">{unclear}</strong></>} · 共 {rows.length} 项</p>
+          {questions.length > 0 && <a href="#questions" className="ml-auto inline-flex min-h-11 items-center font-semibold text-primary hover:underline">查看 HR 问题 ↓</a>}
         </div>
-        <p className="text-[13px] text-risk-info">仅作核对参考，不构成法律意见；<span className="inline-block">以两份合同原文为准。</span></p>
+        <p className="text-[13px] leading-6 text-risk-info">仅作核对参考，不构成法律意见；<span className="inline-block">以两份合同原文为准。</span></p>
+        <p className="text-[13px] leading-6 text-risk-info">仅试用期上限核对引用《劳动合同法》第十九条，<span className="inline-block">其余只对照两份合同文字。</span></p>
       </section>
-      <section className="mt-7 space-y-4">
-        <h2 className="text-heading-lg font-bold">逐项对照 <span className="ml-1 text-body font-normal text-risk-info">共 {rows.length} 项</span></h2>
-        {sorted.map(row => <ComparisonCard key={row.key} row={row} />)}
+      <section className="mt-6 space-y-3">
+        <h2 className="text-heading-lg font-bold">需要确认 <span className="ml-1 text-body font-normal text-risk-info">{priority.length} 项</span></h2>
+        {priority.length === 0 && <p className="text-risk-info">未发现需要重点确认的项目</p>}
+        {priority.map(row => <ComparisonCard key={row.key} row={row} locate={locate} />)}
+        {others.length > 0 && (
+          <details className="space-y-3">
+            <summary className="min-h-11 cursor-pointer rounded-control bg-primary-light px-3 py-3 font-semibold text-primary-dark focus-visible:outline-primary">
+              其余 {others.length} 项
+            </summary>
+            {others.map(row => <ComparisonCard key={row.key} row={row} locate={locate} />)}
+          </details>
+        )}
       </section>
-      <Questions questions={questions} />
+      {questions.length > 0 && <Questions questions={questions} />}
     </div>
   );
 }

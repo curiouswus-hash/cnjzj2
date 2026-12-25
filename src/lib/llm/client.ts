@@ -13,8 +13,10 @@ export class LLMError extends Error {
   }
 }
 
-const MODEL = process.env.DEEPSEEK_MODEL ?? 'deepseek-flash';
+const MODEL = process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-flash';
+const VISION_MODEL = process.env.VISION_MODEL?.trim() || MODEL;
 const TIMEOUT_MS = 30_000;
+const VISION_TIMEOUT_MS = 55_000;
 const RETRY_DELAYS_MS = [800, 1_600];
 
 export type ChatMessage = OpenAI.Chat.ChatCompletionMessageParam;
@@ -22,16 +24,17 @@ export type ChatToolDefinition = OpenAI.Chat.ChatCompletionFunctionTool;
 
 type Messages = ChatMessage[];
 type CompletionMessage = OpenAI.Chat.ChatCompletionMessage;
-type ChatOptions = { json?: boolean };
+type ChatOptions = { json?: boolean; model?: string };
 type NonStreamingChatOptions = ChatOptions & {
   validateJson?: boolean;
   retryInvalidOutput?: boolean;
   maxRetries?: number;
+  timeoutMs?: number;
   signal?: AbortSignal;
 };
 type Usage = OpenAI.Completions.CompletionUsage;
 type DeepSeekChatParams = OpenAI.Chat.ChatCompletionCreateParamsNonStreaming & {
-  thinking: { type: 'disabled' };
+  thinking?: { type: 'disabled' };
 };
 
 let client: OpenAI | undefined;
@@ -56,12 +59,12 @@ function getClient(): OpenAI {
 }
 
 function requestParams(messages: Messages, opts?: ChatOptions): DeepSeekChatParams {
+  const base = process.env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com';
   return {
     messages,
-    model: MODEL,
+    model: opts?.model ?? MODEL,
     temperature: 0,
-    // The Node SDK sends this DeepSeek extension directly in the JSON body.
-    thinking: { type: 'disabled' },
+    ...(/deepseek/i.test(base) ? { thinking: { type: 'disabled' as const } } : {}),
     ...(opts?.json ? { response_format: { type: 'json_object' } } : {}),
   };
 }
@@ -97,17 +100,17 @@ function mapError(cause: unknown, signal: AbortSignal): LLMError {
   return new LLMError('DeepSeek 请求失败，请稍后重试。', 'unknown', cause);
 }
 
-function logCall(startedAt: number, retries: number, usage?: Usage | null): void {
+function logCall(model: string, startedAt: number, retries: number, usage?: Usage | null): void {
   if (process.env.DEBUG_LLM !== '1') return;
 
   const ms = Math.round(performance.now() - startedAt);
-  console.info(`[llm] model=${MODEL} tokens=${usage?.prompt_tokens ?? '?'}+${usage?.completion_tokens ?? '?'} ms=${ms} retries=${retries}`);
+  console.info(`[llm] model=${model} tokens=${usage?.prompt_tokens ?? '?'}+${usage?.completion_tokens ?? '?'} ms=${ms} retries=${retries}`);
 }
 
-async function waitForRetry(error: LLMError, retries: number, startedAt: number, usage?: Usage | null): Promise<void> {
+async function waitForRetry(model: string, error: LLMError, retries: number, startedAt: number, usage?: Usage | null): Promise<void> {
   const delay = RETRY_DELAYS_MS[retries];
   if (delay === undefined) {
-    logCall(startedAt, retries, usage);
+    logCall(model, startedAt, retries, usage);
     throw error;
   }
   await new Promise<void>((resolve) => setTimeout(resolve, delay));
@@ -122,25 +125,26 @@ async function requestChat<T>(
   const startedAt = performance.now();
 
   for (let retries = 0; ; retries += 1) {
-    const timeout = AbortSignal.timeout(TIMEOUT_MS);
+    const timeoutMs = opts?.timeoutMs ?? TIMEOUT_MS;
+    const timeout = AbortSignal.timeout(timeoutMs);
     const signal = opts?.signal ? AbortSignal.any([timeout, opts.signal]) : timeout;
     let usage: Usage | null | undefined;
     try {
-      const completion = await getClient().chat.completions.create(params, { signal });
+      const completion = await getClient().chat.completions.create(params, { signal, timeout: timeoutMs });
       usage = completion?.usage;
       const message = completion?.choices?.[0]?.message;
       if (!message) throw new LLMError('模型返回的内容为空。', 'parse');
       const result = select(message);
-      logCall(startedAt, retries, usage);
+      logCall(params.model, startedAt, retries, usage);
       return result;
     } catch (cause) {
       const error = mapError(cause, signal);
       if (opts?.signal?.aborted
         || retries >= maxRetries || (error.kind === 'parse' && opts?.retryInvalidOutput === false)) {
-        logCall(startedAt, retries, usage);
+        logCall(params.model, startedAt, retries, usage);
         throw error;
       }
-      await waitForRetry(error, retries, startedAt, usage);
+      await waitForRetry(params.model, error, retries, startedAt, usage);
     }
   }
 }
@@ -171,7 +175,7 @@ export async function chatVision(
   )) {
     throw new LLMError('图片只能放在 user 消息中。', 'unknown');
   }
-  return chat(messages, opts);
+  return chat(messages, { ...opts, model: VISION_MODEL, timeoutMs: VISION_TIMEOUT_MS, maxRetries: opts?.maxRetries ?? 0 });
 }
 
 export async function* chatStream(messages: Messages, opts?: ChatOptions): AsyncIterable<string> {
@@ -216,10 +220,10 @@ export async function* chatStream(messages: Messages, opts?: ChatOptions): Async
         throw new LLMError('DeepSeek 响应流提前结束，请稍后重试。', 'network');
       }
       validateContent(output, opts);
-      logCall(startedAt, retries, usage);
+      logCall(params.model, startedAt, retries, usage);
       return;
     } catch (cause) {
-      await waitForRetry(mapError(cause, signal), retries, startedAt, usage);
+      await waitForRetry(params.model, mapError(cause, signal), retries, startedAt, usage);
     }
   }
 }

@@ -11,6 +11,7 @@ const { reviewPageStarts } = await import('../src/lib/pdf/quote-match.ts');
 const { parseNdjsonStream } = await import('../src/lib/llm/ndjson.ts');
 const { RiskDraftSchema } = await import('../src/lib/llm/schema.ts');
 const { checkReviewIssue, issueSentences } = await import('../src/lib/agent/two-stage-verification.ts');
+const { titleMatchesIssue } = await import('../src/lib/agent/two-stage-review.ts');
 const { buildDiscoveryQuoteSource, groundDiscoveryQuote } = await import('../src/lib/agent/two-stage-quote.ts');
 
 const previousReviewMode = process.env.CONTRACT_REVIEW_MODE;
@@ -101,6 +102,37 @@ async function run(fullText, options = {}) {
   });
   return { data, events, risks };
 }
+
+test('两种模式各审计一次补充检查，已覆盖的年付风险保留模型结论', async () => {
+  const quote = '乙方签约时一次性支付全年租金。';
+  const issue = '乙方一次性支付全年租金。退租时可能难以收回预付款。按双方约定核对退款条件。';
+  const modelRisk = {
+    quote, issue, level: 'medium', title: '租金年付的退款风险',
+    advice: '改为按月支付并约定退租时的退款条件。', statuteId: null,
+  };
+  for (const covered of [false, true]) {
+    discovery = () => covered ? [{ quote, issue }] : [];
+    expansion = ({ findings }) => findings.map(({ id }) => ({ id, dimension: '租金与调整机制', ...modelRisk }));
+    reviewDimension = (name) => covered && name === '租金与调整机制' ? [modelRisk] : [];
+    for (const mode of ['fast', 'deep']) {
+      const { risks, events } = await run('房屋租赁合同\n' + quote, { mode });
+      assert.equal(events.filter((e) => e.type === 'review-audit' && e.message.startsWith('补充条款检查：命中 1 项')).length, 1);
+      assert.equal(risks.length, 1);
+      assert.equal(risks[0].title, covered ? modelRisk.title : '一次性支付全年租金');
+      if (!covered) assert.equal(risks[0].confidence, 'medium');
+    }
+  }
+});
+
+test('同一补充协议的不同问题按最终首句决定标题', async () => {
+  const quote = '乙方试用期为6个月，须无条件服从甲方岗位轮换安排。';
+  discovery = () => [{ quote, issue: '乙方试用期为6个月。' }, { quote, issue: '乙方须无条件服从甲方岗位轮换安排。' }];
+  expansion = ({ findings }) => findings.map(({ id }) => ({
+    id, dimension: '其他', level: 'medium', title: '岗位轮换须无条件服从',
+  }));
+  const { risks } = await run('普通高等学校毕业生就业三方协议\n' + quote);
+  assert.deepEqual(risks.map(({ title }) => title), ['试用期约定存在条款错位', '岗位轮换须无条件服从']);
+});
 
 test('defaults to seven single-dimension reviews and retains the batch response format', async (t) => {
   delete process.env.CONTRACT_REVIEW_MODE;
@@ -445,6 +477,11 @@ for (const [header, contractType] of [['普通高等学校毕业生就业三方�
     const { risks } = await run(`${header}\n${quote}`);
     assert.equal(calls[0].contractType, contractType);
     assert.match(discoveryPrompt, /三方协议.*实习协议.*没有劳动合同期限.*超期/su);
+    for (const prompt of [discoveryPrompt, expansionPrompt]) {
+      assert.match(prompt, /提示级（medium）报告。issue 只写引文能直接读出的事实.*试用期为12个月.*和缺失句.*原文未约定劳动合同期限/u);
+      assert.match(prompt, /不要把“三方协议”“试用期条款错位”“需在劳动合同中核对”.*写进 issue.*放在标题或建议\/改文中/u);
+      assert.match(prompt, /不得把推算的工资比例.*原文未约定/u);
+    }
     assert.equal(calls[1].findings[0].issue.replace(/。$/u, ''), quote.replace(/。$/u, ''));
     assert.equal(risks.length, 1);
     assert.equal(risks[0].quote, quote);
@@ -488,7 +525,7 @@ test('omits labor-contract-law citations from every report while preserving the 
       assert.equal(risk.title, otherCitationTitle);
     }
     assert.ok(risk.issue.includes(contractFact));
-    assert.match(risk.advice, /请将双方确认的参数写入对应条款/u);
+    assert.match(risk.advice, /请协商后写入对应条款/u);
     assert.equal(risk.statute, null);
     assert.equal(risk.statuteId, null);
     assert.equal(risk.confidence, 'medium');
@@ -559,6 +596,71 @@ test('replays the ten former live findings against the PDF and rechecks each cor
   }
 });
 
+test('初次核验与修复复核都按拆分后的三句话提供证据并展示', async () => {
+  const quote = '乙方提前退租的，押金不予退还，并应支付两个月租金作为违约金。';
+  const issue = quote + '原文未约定押金能否抵扣，也未约定差额如何处理。';
+  const expected = [quote.slice(0, -1), '原文未约定押金能否抵扣', '原文未约定差额如何处理'];
+  discovery = () => [{ quote, issue }];
+  expansion = ({ findings: [{ id }] }) => [{ id, title: '提前退租押金不退', level: 'high' }];
+  repair = ({ findings }) => findings.map(({ id }) => ({ id, issue, edit: null }));
+  for (const needsRepair of [false, true]) {
+    verification = ({ phase, findings }) => findings.map((row) =>
+      verdict(row, needsRepair && phase === 'verify' ? ['需要重新核对'] : []));
+    const { risks } = await run('房屋租赁合同\n' + quote);
+    assert.deepEqual(phaseCalls('verify')[0].findings[0].issueSentences, expected);
+    assert.equal(phaseCalls('recheck').length, needsRepair ? 1 : 0);
+    if (needsRepair) assert.deepEqual(phaseCalls('recheck')[0].findings[0].issueSentences, expected);
+    assert.equal(risks[0].issue, expected.join('。') + '。');
+    assert.equal(risks[0].verification.status, 'supported');
+  }
+});
+
+test('深度审查返回的标题保留加班条款中决定扣薪的触发条件', async () => {
+  const quote = '乙方须服从加班安排，连续旷工2日视为自动离职并扣当月工资。';
+  discovery = () => [{ quote, issue: quote }];
+  expansion = ({ findings: [{ id }] }) => [{ id, title: '旷工扣当月工资', level: 'high' }];
+  const { risks } = await run('普通高等学校毕业生就业三方协议\n' + quote);
+  assert.match(expansionPrompt, /标题必须保留决定后果的关键触发条件/u);
+  assert.match(expansionPrompt, /8 至 24 字的完整短语.*40 字上限/u);
+  assert.equal(risks[0].title, '旷工扣当月工资（连续旷工2日视为自动离职）');
+});
+
+test('标题数字只与问题首句的完整数值匹配，兼容千分位、全角和百分比', () => {
+  assert.equal(titleMatchesIssue('工资按60%结算', '工资按60元结算。'), false);
+  assert.equal(titleMatchesIssue('连续旷工2日', '连续旷工12日。'), false);
+  assert.equal(titleMatchesIssue('工资按60%结算', '乙方须服从加班安排。另有工资按60%结算。'), false);
+  assert.equal(titleMatchesIssue('押金3,000元，逾期2日', '押金3000元，逾期12日。'), false);
+  assert.equal(titleMatchesIssue('押金3,000元', '乙方应支付押金3000元。'), true);
+  assert.equal(titleMatchesIssue('按６０％结算', '工资按60 %结算。'), true);
+});
+
+test('tri-04-4 共用引文时丢弃工资标题，补回连续旷工条件，正常工资标题仍保留', async () => {
+  const wage = '试用期内乙方辞职或被辞退的，工资按60%结算。';
+  const overtime = '乙方须无条件服从甲方加班安排，不服从的按旷工处理，连续旷工2日视为自动离职并扣除当月全部工资。';
+  const quote = wage + overtime;
+  const wageTitle = '试用期内辞职或被辞退工资按60%结算';
+  discovery = () => [{ quote, issue: overtime + '原文未约定加班时长上限及加班费计算方式。' }, { quote, issue: wage }];
+  expansion = ({ findings }) => findings.map(({ id, issue }) => ({
+    id, title: issue === wage ? wageTitle : '试用期辞职或被辞退工资按60%结算', level: 'medium',
+  }));
+  const { risks } = await run('普通高等学校毕业生就业三方协议\n' + quote);
+  const risk = risks.find(r => r.issue.startsWith(overtime));
+  assert.equal(risk.verification.status, 'supported');
+  assert.equal(risk.level, 'medium');
+  assert.doesNotMatch(risk.title, /60%/u);
+  assert.match(risk.title, /加班.*连续旷工2日/u);
+  assert.equal(risks.find(r => r.issue === wage).title, wageTitle);
+});
+
+test('核验通过但模型直接复制前 40 字时，同样回退到完整分句', async () => {
+  const quote = '甲方不承担维修义务致乙方无法正常使用时，乙方有权自行维修，但维修费用由甲方承担以经甲方同意为前提。';
+  discovery = () => [{ quote, issue: quote }];
+  expansion = ({ findings: [{ id }] }) => [{ id, title: quote.slice(0, 40), level: 'medium' }];
+  const { risks: [risk] } = await run('房屋租赁合同\n' + quote);
+  assert.equal(risk.verification.status, 'supported');
+  assert.equal(risk.title, '甲方不承担维修义务致乙方无法正常使用时，乙方有权自行维修');
+});
+
 test('keeps the entire batch pending when the verification request fails', async () => {
   const quotes = ['甲方有权随时提高每月租金。', '乙方续租时应当提交书面申请。'];
   discovery = () => quotes.map((quote) => ({ quote, issue: quote }));
@@ -570,6 +672,7 @@ test('keeps the entire batch pending when the verification request fails', async
   assert.ok(!events.some((event) => event.warning || event.error));
   assert.deepEqual(risks.map(({ quote }) => quote), quotes);
   for (const risk of risks) {
+    assert.equal(risk.title, risk.quote.slice(0, -1));
     assert.equal(risk.issue, `${risk.quote}待核对：逐句引文核验未完成。`);
     assert.equal(risk.level, 'high');
     assert.equal(risk.confidence, 'low');
@@ -610,6 +713,7 @@ test('marks missing, duplicate and out-of-quote checks pending and requires a fr
   }
   assert.equal(risks[3].level, 'medium');
   assert.equal(risks[3].exaggerated, true);
+  assert.equal(risks[3].title, findings[3].issue.slice(0, -1));
   assert.equal(phaseCalls('recheck').length, 1);
   assert.equal(phaseCalls('recheckEdit')[0].findings[0].problem, findings[3].issue);
   assert.match(risks[3].issue, /结论|查验设施/u);
@@ -634,4 +738,47 @@ test('repairs a clipped insertion with a complete replacement and verifies the t
   assert.deepEqual(risks[0].verification.edit, { status: 'ready', before, after, advice: risks[0].advice, problems: [] });
   assert.doesNotMatch(after, /损坏或丢失的因乙方过错造成的/u);
   assert.equal(risks[0].advice, `将「${quote}」替换为「${replacement}」。`);
+});
+
+test('tripartite fallback titles and public edit explanations survive pending verification and repair', async () => {
+  const quote = '乙方承诺服务期为五年，提前离职应当支付违约金。';
+  const issue = '原文未约定服务期起算日。';
+  discovery = () => [{ quote, issue }];
+  const edit = { operation: 'replace', anchor: '服务期为五年', replacement: '服务期自报到日起算。', negotiationItems: [] };
+  expansion = ({ findings: [{ id }] }) => [{ id, title: '模型原始结论', dimension: '服务期与违约金',
+    level: 'medium', statuteId: 'labor-dispute-ii-12', edit }];
+  verification = ({ phase, findings }) => phase === 'verify' ? [] : findings.map((row) => verdict(row));
+  const fullText = `普通高等学校毕业生就业三方协议\n${quote}`;
+  const { risks: [risk] } = await run(fullText);
+  assert.equal(risk.verification.status, 'pending');
+  assert.equal(risk.title, '原文未约定服务期起算日');
+  assert.match(risk.issue, /待核对：/);
+  assert.equal(risk.verification.edit.status, 'invalid');
+  assert.deepEqual(risk.verification.edit.problems, ['修改位置不是完整句子或条项，需要人工确认改哪里']);
+  assert.equal(risk.advice, risk.verification.edit.advice);
+  assert.match(risk.advice, /^该条建议未通过试改复核.*写回合同。$/);
+  assert.ok(risk.advice.length <= 80);
+  assert.doesNotMatch(JSON.stringify(risk), /锚点不是完整原句|待协商事项过长|劳动争议|合同约定待核对/);
+  assert.ok(risk.retrieval.candidates.some(({ id }) => id === 'civil-585'));
+  assert.deepEqual(phaseCalls('repair')[0].findings[0].editProblems, ['锚点不是完整原句或条项']);
+
+  repair = ({ findings }) => findings.map(({ id }) => ({ id, issue: '乙方承诺服务期为五年。', edit: negotiation(quote) }));
+  const { risks: [revised] } = await run(fullText);
+  assert.equal(revised.verification.status, 'supported');
+  assert.equal(revised.title, '乙方承诺服务期为五年');
+  assert.equal(revised.advice, '待协商。需要双方确认：适用的通知期限。请协商后写入对应条款。');
+
+  edit.operation = 'negotiate';
+  edit.negotiationItems = Array.from('甲乙丙丁戊己', (name) => name + '待确认内容'.repeat(7));
+  repair = () => [];
+  const { risks: [long] } = await run(fullText);
+  assert.equal(long.advice, risk.advice);
+  assert.deepEqual(long.verification.edit.problems, ['需要双方确认的事项过多']);
+
+  edit.operation = 'replace';
+  edit.negotiationItems = [];
+  edit.replacement = '服务期为三年。';
+  const { risks: [undecided] } = await run(fullText);
+  assert.deepEqual(undecided.verification.edit.problems, ['改法里还有需要双方确认的参数']);
+  assert.equal(undecided.advice, '待协商。需要双方确认：适用期限。请协商后写入对应条款。');
 });

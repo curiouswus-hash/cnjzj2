@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { openPdf } from '@/components/upload/openPdf';
@@ -9,17 +10,17 @@ const safetyDemo = { title: '招聘协议（疑似陷阱示例·虚构数据）'
 const samples = [
   {
     title: '三方协议（四川版）', pages: 4, file: 'tripartite-sichuan.pdf',
-    description: '从 6 条备注里，找出服务期、违约金和试用期的约定。',
+    description: '对照示范文本，核对 6 条新增备注。',
     icon: 'M2 9l10-5 10 5-10 5L2 9Zm4 2v6q6 4 12 0v-6m4-2v7',
   },
   {
     title: '岗位实习协议', pages: 1, file: 'internship.pdf',
-    description: '看看加班有没有报酬，实习单位能否随时终止协议。',
+    description: '核对加班报酬和终止条件。',
     icon: 'M3 7h18v13H3zM8 7V4h8v3M3 12q9 4 18 0m-9 1v3',
   },
   {
     title: '深圳保障性租赁住房合同', pages: 19, file: 'lease-shenzhen.pdf',
-    description: '在长合同里定位保证金退还、维修费用和提前解约条款。',
+    description: '查看付款时间表，试算逾期费用。',
     icon: 'M2 11 12 3l10 8M5 9v12h14V9M10 21v-7h4v7',
   },
 ];
@@ -54,47 +55,48 @@ export default function SampleContracts() {
   }
 
   return (
-    <section id="samples" aria-labelledby="samples-title" className="scroll-mt-6">
-      <h2 id="samples-title" className="text-center text-[26px] font-bold mobile:text-[23px]">先看一份样例</h2>
-      <p className="mb-7 mt-2 text-center text-risk-info">选择一份合同，自动开始深度审查。</p>
-      <div className="grid gap-5 md:grid-cols-3">
+    <section id="samples" aria-labelledby="samples-title" className="scroll-mt-8">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 id="samples-title" className="text-heading-md font-semibold">没有合同？先看样例</h2>
+        <span className="text-[13px] text-risk-info">点一下直接开始</span>
+      </div>
+      <ul className="mt-2 divide-y divide-border/80">
         {samples.map((sample) => (
-          <article key={sample.file} className="flex flex-col rounded-[18px] border border-[#e5e3ef] bg-white p-6 transition-shadow hover:shadow-[0_8px_30px_-14px_rgba(51,42,118,0.18)]">
-            <div className="mb-5 flex items-center justify-between">
-              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-11 rounded-surface bg-primary-light p-2.5 text-primary" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
-                <path d={sample.icon} />
-              </svg>
-              <span className="text-[13px] text-risk-info">PDF · {sample.pages} 页</span>
-            </div>
-            <h3 className="text-heading-md font-bold">{sample.title}</h3>
-            <p className="mb-6 mt-2 flex-1 text-balance leading-6 text-risk-info">{sample.description}</p>
-            {failedFile === sample.file && (
-              <p role="alert" className="mb-3 text-risk-high">样例加载失败，请检查网络后重新点击“一键体验”。</p>
-            )}
+          <li key={sample.file}>
             <button
               type="button"
               disabled={!!loading}
               aria-busy={loading === sample.file}
               aria-label={`${loading === sample.file ? '正在加载…' : '一键体验'}《${sample.title}》`}
               onClick={() => { void loadSample(sample); }}
-              className="flex min-h-11 items-center justify-center gap-2 rounded-control bg-primary-light font-semibold text-primary-dark enabled:hover:bg-primary enabled:hover:text-white disabled:cursor-wait disabled:opacity-70"
+              className="group flex min-h-11 w-full items-center justify-between gap-4 py-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-wait disabled:opacity-60"
             >
-              {loading === sample.file ? '正在加载…' : '一键体验'}
-              <span aria-hidden="true">→</span>
+              <span className="min-w-0">
+                <span className="text-[15px] font-semibold leading-6">{sample.title}</span>{' '}
+                <span className="inline-block text-[13px] text-risk-info">· {sample.pages} 页</span>
+                <span className="block text-[13px] leading-5 text-risk-info">{sample.description}</span>
+              </span>
+              <span className="shrink-0 text-[13px] font-semibold text-primary group-hover:underline">
+                {loading === sample.file ? '正在加载…' : '体验 →'}
+              </span>
             </button>
-          </article>
+          </li>
         ))}
-      </div>
-      <div className="mt-3 text-center text-body">
-        <button type="button" disabled={!!loading} aria-busy={loading === safetyDemo.file}
-          className="min-h-11 text-balance px-2 py-2 text-risk-info enabled:hover:text-primary enabled:hover:underline disabled:cursor-wait disabled:opacity-70"
+      </ul>
+      <div className="mt-3 flex flex-col items-start border-t border-border pt-2">
+        <Link href="/promise-check" className="inline-flex min-h-11 items-center text-[14px] font-medium text-primary-dark hover:text-primary hover:underline">
+          已签三方？入职前核对 →
+        </Link>
+        <Link href="/compare" className="inline-flex min-h-11 items-center text-[14px] font-medium text-primary-dark hover:text-primary hover:underline">
+          对方发来新版？改版对比 →
+        </Link>
+        <button type="button" disabled={!!loading} aria-label="安全提醒示例，查看虚构招聘协议" aria-busy={loading === safetyDemo.file}
+          className="min-h-11 text-left text-[14px] font-medium text-primary-dark hover:text-primary hover:underline disabled:cursor-wait disabled:opacity-60"
           onClick={() => { void loadSample(safetyDemo); }}>
-          {loading === safetyDemo.file ? '正在加载安全提醒示例…' : '看看安全提醒示例：一份含押金、培训费、扣证件条款的虚构协议 →'}
+          {loading === safetyDemo.file ? '正在加载安全提醒示例…' : '安全提醒示例 →'}
         </button>
-        {failedFile === safetyDemo.file && (
-          <p role="alert" className="text-risk-high">示例加载失败，请检查网络后重新点击上方链接。</p>
-        )}
       </div>
+      {failedFile && <p role="alert" className="mt-2 text-[13px] text-risk-info">示例加载失败，请检查网络后重试。</p>}
     </section>
   );
 }

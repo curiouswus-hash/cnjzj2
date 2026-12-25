@@ -1,3 +1,4 @@
+import type { PDFWorker } from 'pdfjs-dist';
 import type { DocIndex, TextBlock } from '@/lib/types';
 
 const MAX_PAGES = 80;
@@ -107,6 +108,8 @@ export type ExtractOptions = {
   scale: number;
   fileName?: string;
   maxPages?: number;
+  worker?: PDFWorker;
+  offline?: boolean;
 };
 
 export async function extractDocIndex(
@@ -116,7 +119,7 @@ export async function extractDocIndex(
   const { scale, fileName = '', maxPages = MAX_PAGES } = opts;
 
   const { getPdfPageTextContent, loadPdfDocument } = await import('./load');
-  const pdf = await loadPdfDocument(buffer).promise;
+  const pdf = await loadPdfDocument(buffer, opts).promise;
 
   const blocks: TextBlock[] = [];
   let fullText = '';

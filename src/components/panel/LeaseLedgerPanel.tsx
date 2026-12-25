@@ -1,11 +1,19 @@
 'use client';
 
+import ModuleHeader from './ModuleHeader';
 import { useMemo, useState } from 'react';
 import { buildLeasePlan, extractLeaseLedger, type LeaseInputs, type PlanNode } from '@/lib/ledger/lease-ledger';
 import { locateQuote } from '@/lib/pdf/locate';
 import type { DocIndex } from '@/lib/types';
 
-type Props = { doc: DocIndex; onLocateRange: (range: { start: number; end: number }) => void };
+export type LedgerValues = { monthlyRent: string; deposit: string; startDate: string; termMonths: string };
+type Props = {
+  doc: DocIndex;
+  approxHighlight?: boolean;
+  onLocateRange: (range: { start: number; end: number }) => void;
+  values?: LedgerValues;
+  onValuesChange?: (values: LedgerValues) => void;
+};
 
 const currency = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
 const money = (amount: number) => '¥' + currency.format(amount);
@@ -21,15 +29,23 @@ const controls = [
   { key: 'termMonths', label: '租赁期限（月）', placeholder: '合同未填写' },
 ] as const;
 
-export default function LeaseLedgerPanel({ doc, onLocateRange }: Props) {
+function Source({ label }: { label: string }) {
+  const tone = label === '试算' ? 'bg-risk-medium-bg text-risk-medium'
+    : label === '来自合同' ? 'bg-primary-light text-primary-dark' : 'bg-page text-ink-soft';
+  return <span className={`inline-block shrink-0 rounded-[4px] px-1.5 text-auxiliary font-medium ${tone}`}>{label}</span>;
+}
+
+export default function LeaseLedgerPanel({ doc, approxHighlight, onLocateRange, values: controlledValues, onValuesChange }: Props) {
   const ledger = useMemo(() => extractLeaseLedger(doc.fullText), [doc.fullText]);
-  const initial = {
+  const initial = useMemo(() => ({
     monthlyRent: String(ledger.monthlyRent.value ?? ''),
     deposit: String(ledger.depositAmount.value ?? ''),
     startDate: ledger.startDate.value ?? '',
     termMonths: String(ledger.termMonths.value ?? ''),
-  };
-  const [values, setValues] = useState(initial);
+  }), [ledger]);
+  const [localValues, setLocalValues] = useState(initial);
+  const values = controlledValues ?? localValues;
+  const updateValues = onValuesChange ?? setLocalValues;
   const inputs: LeaseInputs = {};
   for (const { key } of controls) {
     if (values[key] === initial[key]) continue;
@@ -44,11 +60,30 @@ export default function LeaseLedgerPanel({ doc, onLocateRange }: Props) {
   const estimated = plan.deposit != null && cap != null && ledger.depositAmount.value == null
     && (inputs.deposit == null || inputs.deposit < 0);
 
+  const rentChanged = inputs.monthlyRent != null && plan.monthlyRent !== ledger.monthlyRent.value;
+  const termChanged = inputs.termMonths != null && plan.termMonths !== ledger.termMonths.value;
+  const startChanged = inputs.startDate != null && plan.startDate !== ledger.startDate.value;
+  const depositChanged = estimated || ((rentChanged || inputs.deposit != null) && plan.deposit !== ledger.depositAmount.value);
+  const firstEstimated = rentChanged || depositChanged || ledger.paymentCycle.value == null;
+
+  function nodeEstimated(item: PlanNode) {
+    switch (item.kind) {
+      case 'signing': return item.amount != null && firstEstimated;
+      case 'payment': return item.amount != null && (rentChanged || ledger.paymentCycle.value == null);
+      case 'start': return startChanged;
+      case 'freeRentEnd':
+      case 'increase': return !!item.date && startChanged;
+      case 'notice':
+      case 'end': return !!item.date && (startChanged || termChanged);
+      case 'depositReturn': return false;
+    }
+  }
+
   function locate(quote?: string) {
     const range = quote && locateQuote(doc, quote);
     return range ? (
-      <button type="button" onClick={() => onLocateRange(range)}
-        className="min-h-11 shrink-0 rounded-control px-1 font-semibold text-primary hover:underline focus-visible:outline-primary">
+      <button data-compact type="button" onClick={() => onLocateRange(range)}
+        className="h-7 text-[12px] leading-none shrink-0 rounded-control px-1.5 font-semibold text-primary hover:underline focus-visible:outline-primary">
         看原文
       </button>
     ) : null;
@@ -57,22 +92,27 @@ export default function LeaseLedgerPanel({ doc, onLocateRange }: Props) {
   const cards = [
     {
       label: plan.firstPeriodMonths === 1 ? '首月需准备' : '首期需准备',
+      source: plan.upfront == null ? '待输入' : firstEstimated ? '试算' : '按合同计算',
       value: plan.upfront == null ? '待输入月租金/押金' : money(plan.upfront),
       hint: `押金 + ${plan.firstPeriodMonths} 个月租金`,
     },
     {
       label: '合同期总租金',
+      source: plan.totalRent == null ? '待输入' : rentChanged || termChanged ? '试算' : '按合同计算',
       value: plan.totalRent == null ? (plan.termMonths ? '待输入月租金' : '待补充期限') : money(plan.totalRent),
       hint: [plan.termMonths && `${plan.termMonths} 个月`, ledger.increasePercent.value && '按年递增', '未扣减免租期'].filter(Boolean).join(' · '),
     },
     {
-      label: '逾期违约金',
-      value: rate == null ? '合同未明确' : plan.annualizedRatePercent == null ? '费率待核对' : `日万分之${rate} ≈ 年化 ${plan.annualizedRatePercent}%`,
+      label: '逾期违约金（合同费率）',
+      source: rate == null ? '合同未填写' : '来自合同',
+      value: rate == null ? '合同未明确' : plan.annualizedRatePercent == null ? '费率待核对' : `日万分之${rate === 3 ? '三' : rate}（${Number((rate / 100).toFixed(8))}%/天）≈ 年化 ${plan.annualizedRatePercent}%`,
       hint: plan.lateFee30 != null && plan.monthlyRent != null
-        ? `以月租金 ${money(plan.monthlyRent)} 逾期 30 天测算 ${money(plan.lateFee30)}` : rate == null ? '日费率未明确' : '待输入月租金',
+        ? `以月租 ${money(plan.monthlyRent)} 逾期 30 天测算 ${money(plan.lateFee30)}（试算）`
+        : ledger.lateRatePerTenThousand.note ?? (rate == null ? '合同未写日费率，未做默认' : plan.monthlyRent == null ? '待输入月租金' : '请核对租金和费率'),
     },
     {
-      label: '押金',
+      label: plan.deposit == null && cap != null ? '押金上限' : '押金',
+      source: depositChanged ? '试算' : plan.deposit != null || cap != null ? '来自合同' : '待输入',
       value: plan.deposit != null ? money(plan.deposit) : cap != null ? `不超过 ${cap} 个月租金` : '待输入押金',
       hint: estimated ? '按上限试算，实际金额待确认' : plan.deposit == null && cap != null ? '合同未填写具体金额'
         : cap != null ? `合同上限为 ${cap} 个月租金` : ledger.depositAmount.note ?? '按实际约定核对',
@@ -92,17 +132,21 @@ export default function LeaseLedgerPanel({ doc, onLocateRange }: Props) {
 
   return (
     <section aria-label="时间轴账本" tabIndex={0}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-2 text-[13px] leading-5 [overflow-wrap:anywhere] mobile:px-3 mobile:pt-3">
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-2 text-[13px] leading-5 mobile:text-[15px] mobile:leading-7 [overflow-wrap:anywhere] mobile:px-3 mobile:pt-3">
       <header className="mb-3">
-        <h2 className="text-heading-md font-bold text-primary-dark">时间轴账本</h2>
-        <p className="font-medium">把合同读成一张日程表和一笔账</p>
-        <p className="mt-1 text-auxiliary text-risk-info">按合同文字自动整理，金额为测算参考；以合同原文为准，不构成法律意见。本页只在本机计算，不发送给模型。</p>
+        <ModuleHeader title="时间轴账本" tone="emerald" description="付款、退租、押金时间表" />
+        {approxHighlight && <p className="mt-2 text-auxiliary text-risk-info">扫描件/照片按段落近似高亮</p>}
+        <p className="mt-2">点“看原文”核对条款。缺少的金额和日期可在“试算”里填写。年化是折算成年利率便于比较，不是实际利息。</p>
+        <details className="text-auxiliary text-risk-info">
+          <summary className="h-8 cursor-pointer py-1.5 text-[12.5px] font-semibold leading-5 text-success">数字怎么算的？</summary>
+          例如，日万分之三 = 每欠 10,000 元每天 3 元（0.03%/天）。年化 10.95% = 0.03% × 365，按单利折算，只用于比较高低，不是实际利息或固定费用。实际违约金按合同约定基数和逾期天数计算。合同没写费率时显示“合同未明确”，不会默认。
+        </details>
       </header>
       {empty && <p className="mb-3 rounded-control bg-risk-info-bg p-3">未识别到租金、押金等账目条款，请对照合同原文核对。</p>}
       <dl aria-live="polite" className="grid grid-cols-2 gap-2">
-        {cards.map(({ label, value, hint }, index) => (
-          <div key={label} className={`rounded-surface border p-2.5 ${index === 0 ? 'border-primary/15 bg-primary-light' : 'border-border'}`}>
-            <dt className="text-risk-info">{label}</dt>
+        {cards.map(({ label, value, hint, source }, index) => (
+          <div key={label} className={`rounded-surface border p-2.5 ${index === 0 ? 'border-primary/15 bg-primary-light' : 'border-border/80'}`}>
+            <dt className="flex flex-wrap items-center justify-between gap-1 text-auxiliary text-risk-info">{label}<Source label={source} /></dt>
             <dd className={`my-1 font-bold leading-snug tabular-nums text-primary-dark ${value.startsWith('¥') ? 'text-heading-lg' : 'text-body'}`}>{value}</dd>
             <dd className="text-auxiliary text-risk-info">{hint}</dd>
           </div>
@@ -112,10 +156,11 @@ export default function LeaseLedgerPanel({ doc, onLocateRange }: Props) {
       <fieldset className="mt-3 min-w-0">
         <legend className="w-full">
           <span className="flex items-center justify-between gap-2">
-            <span className="text-heading-sm font-semibold">试算</span>
-            {manual && <button type="button" className="min-h-11 font-semibold text-primary hover:underline" onClick={() => setValues(initial)}>恢复合同值</button>}
+            <span className="text-heading-sm font-semibold mobile:text-body">试算（可选，只在本机计算）</span>
+            {manual && <button data-compact type="button" className="h-8 text-[12px] leading-none font-semibold text-primary hover:underline" onClick={() => updateValues(initial)}>恢复合同值</button>}
           </span>
         </legend>
+        <p className="text-auxiliary text-risk-info">合同已填写的值自动带入。修改后按试算计算，不修改合同原文。</p>
         <div className="mt-1 grid grid-cols-2 gap-2.5">
           {controls.map(({ key, label, placeholder }) => (
             <label key={key} className="min-w-0">
@@ -123,12 +168,12 @@ export default function LeaseLedgerPanel({ doc, onLocateRange }: Props) {
               <input type={key === 'startDate' ? 'date' : 'number'} min={key === 'startDate' ? undefined : key === 'termMonths' ? 1 : 0}
                 step={key === 'startDate' ? undefined : key === 'termMonths' ? 1 : 0.01}
                 value={values[key]} placeholder={placeholder}
-                onChange={e => setValues({ ...values, [key]: e.target.value })}
-                className="mt-1 block min-h-11 w-full min-w-0 rounded-control border border-border bg-white px-2 text-body tabular-nums placeholder:text-auxiliary focus:border-primary focus:outline-primary" />
+                onChange={e => updateValues({ ...values, [key]: e.target.value })}
+                className="mt-1 block h-9 w-full min-w-0 rounded-control border border-border bg-surface px-2 text-[13px] tabular-nums placeholder:text-auxiliary focus:border-primary focus:outline-primary" />
             </label>
           ))}
         </div>
-        <p className="mt-2 text-auxiliary text-risk-info">测算仅供参考，以合同原文为准。{cap != null && ledger.depositAmount.value == null && '押金留空时按合同上限试算。'}</p>
+        <p className="mt-2 text-auxiliary text-risk-info">仅供参考。{cap != null && ledger.depositAmount.value == null && '押金留空时按合同上限试算。'}</p>
         <ul className="mt-1 space-y-0.5 text-auxiliary text-risk-info" role="status">
           {plan.warnings.map(note => <li key={note} className={/忽略|超过|超出/.test(note) ? 'text-risk-medium' : ''}>{note}</li>)}
         </ul>
@@ -138,13 +183,15 @@ export default function LeaseLedgerPanel({ doc, onLocateRange }: Props) {
       <ol className="ml-1">
         {plan.nodes.map(item => (
           <li key={item.id} className="relative border-l border-border pb-4 pl-4 last:border-transparent">
-            <span aria-hidden="true" className={`absolute -left-[5px] top-1.5 size-[9px] rounded-[50%] ring-2 ring-white ${dots[item.kind]}`} />
+            <span aria-hidden="true" className={`absolute -left-[5px] top-1.5 size-[9px] rounded-[50%] ring-2 ring-surface ${dots[item.kind]}`} />
             <div className="flex items-start justify-between gap-2">
               <div>
                 <span className="font-semibold tabular-nums text-primary-dark">{item.date ?? item.timing}</span>
                 <div className="flex flex-wrap items-center gap-x-2 text-body font-semibold">
                   <span>{item.label}</span>
+                  {item.quote && <Source label="来自合同" />}
                   {item.amount != null && <span className="tabular-nums text-primary-dark">{money(item.amount)}</span>}
+                  {nodeEstimated(item) && <Source label="试算" />}
                 </div>
               </div>
               {locate(item.quote)}
@@ -162,7 +209,9 @@ export default function LeaseLedgerPanel({ doc, onLocateRange }: Props) {
           return (
             <div key={label} className="flex items-center justify-between gap-3 py-2">
               <div>
-                <dt className="font-semibold">{label}</dt>
+                <dt className="flex flex-wrap items-center gap-2 font-semibold">
+                  {label}<Source label={field.value != null ? '来自合同' : '合同未填写'} />
+                </dt>
                 <dd className="text-risk-info">
                   {label === '退房期限' && field.value != null ? `合同解除后 ${field.value} 日内办理退房手续`
                     : quote?.replace(/\s+/g, '') || '合同未明确'}

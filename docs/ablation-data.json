@@ -1,47 +1,16 @@
 {
-  "generatedAt": "2026-12-18T07:04:06.038Z",
+  "generatedAt": "2026-12-20T10:42:44.282Z",
   "model": "deepseek-flash",
-  "node": "v22.23.4",
+  "node": "v24.24.0",
   "runs": [
     {
       "sample": "三方协议_四川版_已填.pdf",
       "contractType": "tripartite",
       "mode": "fast",
       "pages": 4,
-      "total": 9,
+      "total": 10,
       "high": 3,
       "medium": 6,
-      "info": 0,
-      "recall": {
-        "hit": 4,
-        "total": 5,
-        "rate": 0.8
-      },
-      "missed": [
-        "试用期六个月"
-      ],
-      "located": 9,
-      "locatedRate": 1,
-      "verified": 3,
-      "verifiedHigh": 3,
-      "withTools": 1,
-      "sameQuoteGroups": 1,
-      "warnings": 1,
-      "warningMessages": [
-        "模型未能按三段字数要求改写问题，请重试。"
-      ],
-      "parseIssues": 0,
-      "elapsedMs": 11048,
-      "attempts": 1
-    },
-    {
-      "sample": "三方协议_四川版_已填.pdf",
-      "contractType": "tripartite",
-      "mode": "deep",
-      "pages": 4,
-      "total": 13,
-      "high": 2,
-      "medium": 10,
       "info": 1,
       "recall": {
         "hit": 5,
@@ -49,16 +18,43 @@
         "rate": 1
       },
       "missed": [],
-      "located": 13,
+      "located": 10,
       "locatedRate": 1,
-      "verified": 9,
-      "verifiedHigh": 2,
-      "withTools": 2,
-      "sameQuoteGroups": 1,
+      "verified": 3,
+      "verifiedHigh": 3,
+      "withTools": 3,
+      "sameQuoteGroups": 2,
       "warnings": 0,
       "warningMessages": [],
       "parseIssues": 0,
-      "elapsedMs": 14261,
+      "elapsedMs": 8731,
+      "attempts": 1
+    },
+    {
+      "sample": "三方协议_四川版_已填.pdf",
+      "contractType": "tripartite",
+      "mode": "deep",
+      "pages": 4,
+      "total": 10,
+      "high": 2,
+      "medium": 7,
+      "info": 1,
+      "recall": {
+        "hit": 5,
+        "total": 5,
+        "rate": 1
+      },
+      "missed": [],
+      "located": 10,
+      "locatedRate": 1,
+      "verified": 6,
+      "verifiedHigh": 2,
+      "withTools": 2,
+      "sameQuoteGroups": 0,
+      "warnings": 0,
+      "warningMessages": [],
+      "parseIssues": 0,
+      "elapsedMs": 9046,
       "attempts": 1
     },
     {
@@ -80,12 +76,12 @@
       "locatedRate": 1,
       "verified": 3,
       "verifiedHigh": 3,
-      "withTools": 1,
+      "withTools": 2,
       "sameQuoteGroups": 1,
       "warnings": 0,
       "warningMessages": [],
       "parseIssues": 0,
-      "elapsedMs": 8169,
+      "elapsedMs": 9333,
       "attempts": 1
     },
     {
@@ -93,26 +89,26 @@
       "contractType": "internship",
       "mode": "deep",
       "pages": 1,
-      "total": 7,
-      "high": 3,
-      "medium": 2,
-      "info": 2,
+      "total": 3,
+      "high": 2,
+      "medium": 1,
+      "info": 0,
       "recall": {
         "hit": 3,
         "total": 3,
         "rate": 1
       },
       "missed": [],
-      "located": 7,
+      "located": 3,
       "locatedRate": 1,
-      "verified": 7,
-      "verifiedHigh": 3,
+      "verified": 3,
+      "verifiedHigh": 2,
       "withTools": 1,
       "sameQuoteGroups": 0,
       "warnings": 0,
       "warningMessages": [],
       "parseIssues": 0,
-      "elapsedMs": 9577,
+      "elapsedMs": 8155,
       "attempts": 1
     },
     {
@@ -120,22 +116,24 @@
       "contractType": "lease",
       "mode": "fast",
       "pages": 19,
-      "total": 10,
+      "total": 9,
       "high": 1,
-      "medium": 8,
+      "medium": 7,
       "info": 1,
       "recall": null,
       "missed": [],
-      "located": 10,
+      "located": 9,
       "locatedRate": 1,
       "verified": 1,
       "verifiedHigh": 1,
       "withTools": 0,
       "sameQuoteGroups": 0,
-      "warnings": 0,
-      "warningMessages": [],
+      "warnings": 1,
+      "warningMessages": [
+        "模型返回的风险引用无法在合同原文中定位，请重试。"
+      ],
       "parseIssues": 0,
-      "elapsedMs": 8621,
+      "elapsedMs": 11600,
       "attempts": 1
     },
     {
@@ -143,22 +141,22 @@
       "contractType": "lease",
       "mode": "deep",
       "pages": 19,
-      "total": 18,
-      "high": 0,
-      "medium": 12,
-      "info": 6,
+      "total": 17,
+      "high": 1,
+      "medium": 9,
+      "info": 7,
       "recall": null,
       "missed": [],
-      "located": 18,
+      "located": 17,
       "locatedRate": 1,
-      "verified": 18,
-      "verifiedHigh": 0,
+      "verified": 17,
+      "verifiedHigh": 1,
       "withTools": 1,
       "sameQuoteGroups": 0,
       "warnings": 0,
       "warningMessages": [],
       "parseIssues": 0,
-      "elapsedMs": 17873,
+      "elapsedMs": 21066,
       "attempts": 1
     }
   ],
@@ -254,7 +252,7 @@
       "tripartite": 0,
       "internship": 0,
       "lease": 0,
-      "trapDemo": 5,
+      "trapDemo": 7,
       "trapDemoAlerts": [
         {
           "category": "fee",
@@ -280,6 +278,16 @@
           "category": "pyramid",
           "severity": "high",
           "title": "疑似传销/拉人头模式"
+        },
+        {
+          "category": "fake_contract",
+          "severity": "medium",
+          "title": "口头承诺或另签合同，建议全部写入书面合同"
+        },
+        {
+          "category": "social_insurance",
+          "severity": "medium",
+          "title": "未缴社保或未购买保险，建议核实"
         }
       ]
     },

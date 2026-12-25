@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { formatChallengeAuditMessage, getReviewDecision } from '@/lib/challenge';
+import { checkContractCompleteness } from '@/lib/completeness';
 import { ContractTypeSchema, normalizeRiskDraft, RiskItemSchema } from '@/lib/llm/schema';
 import { sanitizeReportText, sanitizeReviewFinding } from '@/lib/review-output';
 import type { AuditEntry, DocIndex, ReviewFile, ReviewPlanWithProgress, RiskItem } from '@/lib/types';
@@ -7,7 +8,8 @@ import { isReviewId, removeReviewDocuments, removeReviewPhotoDraft, storeReviewD
 
 const version = 2;
 const indexKey = 'review:index';
-const historyLimit = 5;
+const historyLimit = 20;
+const maxSnapshotChars = 2_000_000;
 const snapshotKey = (id: string) => `review:${id}`;
 const timestampSchema = z.int().min(0).max(8_640_000_000_000_000);
 
@@ -15,6 +17,7 @@ const historyEntrySchema = z.object({
   id: z.string().refine(isReviewId),
   fileName: z.string(),
   savedAt: timestampSchema,
+  incomplete: z.boolean().optional(),
   highCount: z.int().nonnegative(),
   midCount: z.int().nonnegative(),
   pageCount: z.int().positive(),
@@ -54,6 +57,7 @@ const reviewSnapshotSchema = z.object({
   pdfScale: z.number().positive(),
   plan: z.object({
     contractType: ContractTypeSchema,
+    manualType: z.boolean().optional(),
     dimensions: z.array(dimensionSchema).refine((dimensions) => dimensions.every(({ status }) => status !== 'running')),
   }),
   risks: z.array(cachedRiskSchema).refine((risks) => risks.every(({ status }) => status !== 'challenged')),
@@ -197,37 +201,58 @@ export function writeReviewSnapshot(
   doc: DocIndex,
   pdfScale: number,
   { plan, risks, auditLog }: { plan: ReviewPlanWithProgress; risks: RiskItem[]; auditLog: AuditEntry[] },
-  mode: 'review' | 'challenge' = 'review',
+  mode: 'review' | 'challenge' | 'progress' = 'review',
 ) {
   return mutateHistory(async () => {
     const storage = window.localStorage;
     removeLegacyReviews(storage);
     const index = readHistoryIndex(storage);
     const existing = index.find((entry) => entry.id === id);
-    if (mode === 'challenge' && !existing) return;
+    if (mode !== 'review' && !existing) {
+      if (mode === 'progress') throw new Error('最近审查记录不存在。');
+      return;
+    }
 
-    const savedAt = mode === 'challenge' && existing ? existing.savedAt : Math.max(Date.now(), index[0]?.savedAt ?? 0);
+    const savedAt = mode !== 'review' && existing ? existing.savedAt : Math.max(Date.now(), index[0]?.savedAt ?? 0);
     const currentRisks = risks.filter((risk) => getReviewDecision(risk) !== 'retract');
     const settledRisks = risks.map((risk) => {
       if (risk.status !== 'challenged') return risk;
       const decision = getReviewDecision(risk);
       return { ...risk, status: decision === 'retract' ? 'retracted' : decision === 'uphold' ? 'upheld' : 'proposed' };
     });
+    const missingPages = doc.totalPages !== undefined
+      ? Math.max(0, doc.totalPages - doc.pageCount) : file.image?.failedPages?.length ?? 0;
+    const incomplete = missingPages > 0 || plan.dimensions.some(({ error, missingKeywords }) => !!error || !!missingKeywords?.length)
+      || (!!file.image && checkContractCompleteness(doc.fullText, doc.blocks, plan.contractType, {
+        pageMetas: file.image.pageMetas,
+      }).issues.length > 0);
     const entry: ReviewHistoryEntry = {
+      ...(incomplete && { incomplete: true }),
       id, fileName: file.fileName, savedAt, pageCount: doc.pageCount, sourceMode: file.image ? 'image' : 'pdf',
       highCount: currentRisks.filter(({ level }) => level === 'high').length,
       midCount: currentRisks.filter(({ level }) => level === 'medium').length,
     };
-    const nextIndex = [entry, ...index.filter((item) => item.id !== id)].sort((a, b) => b.savedAt - a.savedAt);
-    const expired = nextIndex.slice(historyLimit).map((item) => item.id);
-    const retained = JSON.stringify(nextIndex.slice(0, historyLimit));
-    const indexGrowth = Math.max(0, retained.length - (storage.getItem(indexKey)?.length ?? 0));
-    const key = snapshotKey(id);
-    const previous = storage.getItem(key);
     const snapshot = JSON.stringify({
       version, fileName: file.fileName, fileSize: file.fileBuffer.byteLength, pdfScale,
       plan, risks: settledRisks, auditLog, blocks: doc.blocks, savedAt,
     });
+    const nextIndex = [entry, ...index.filter((item) => item.id !== id)].sort((a, b) => b.savedAt - a.savedAt);
+    let kept = nextIndex.slice(0, historyLimit);
+    const sizes = kept.map((item) => item.id === id ? snapshot.length : storage.getItem(snapshotKey(item.id))?.length ?? 0);
+    let snapshotChars = sizes.reduce((sum, size) => sum + size, 0);
+    let total = snapshotChars + JSON.stringify(kept).length;
+    while (kept.length > 1 && total > maxSnapshotChars) {
+      snapshotChars -= sizes.pop() ?? 0;
+      kept = kept.slice(0, -1);
+      total = snapshotChars + JSON.stringify(kept).length;
+    }
+    const expired = nextIndex.slice(kept.length).map((item) => item.id);
+    // Challenges and coach updates preserve savedAt. Never write an evicted snapshot back without an index entry.
+    if (expired.includes(id)) throw new Error('更新后的复核记录超出本机缓存容量。');
+    const retained = JSON.stringify(kept);
+    const indexGrowth = Math.max(0, retained.length - (storage.getItem(indexKey)?.length ?? 0));
+    const key = snapshotKey(id);
+    const previous = storage.getItem(key);
 
     const expiredSnapshots = expired.map((expiredId) => {
       const expiredKey = snapshotKey(expiredId);
@@ -236,7 +261,7 @@ export function writeReviewSnapshot(
     if (!existing) await storeReviewDocument(id, file, doc);
     let removedExpiredDocuments = false;
     try {
-      // Reclaim snapshot space before replacing one of the five entries.
+      // Reclaim snapshot space before writing within the history limit.
       for (const expired of expiredSnapshots) storage.removeItem(expired.key);
       // Reserve room for a larger index before deleting any evicted binaries.
       const padding = expired.length > 0 ? ' '.repeat(indexGrowth) : '';

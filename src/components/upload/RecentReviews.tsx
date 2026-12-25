@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { clearReviewHistory, listReviewHistory, removeReviewHistory, type ReviewHistoryEntry } from '@/lib/store/review-cache';
 
 function formatRelative(savedAt: number, now = new Date()) {
@@ -40,6 +40,8 @@ function FileName({ fileName }: { fileName: string }) {
 
 export default function RecentReviews() {
   const [entries, setEntries] = useState<ReviewHistoryEntry[]>([]);
+  const [expanded, setExpanded] = useState(false);
+  const listRef = useRef<HTMLUListElement>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [error, setError] = useState('');
 
@@ -86,24 +88,41 @@ export default function RecentReviews() {
         </button>
       </div>
       {error && <p role="alert" className="mb-2 text-risk-high">{error}</p>}
-      <ul className="divide-y divide-border rounded-surface border border-border bg-surface">
-        {entries.map(({ id, fileName, savedAt, highCount }) => (
+      <ul
+        ref={listRef}
+        tabIndex={expanded ? 0 : undefined}
+        aria-label={expanded ? '最近审查记录' : undefined}
+        className={`divide-y divide-border rounded-surface border border-border bg-surface ${expanded
+          ? 'max-h-[226px] overflow-y-auto overscroll-contain focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary'
+          : ''}`}
+      >
+        {(expanded ? entries : entries.slice(0, 5)).map(({ id, fileName, savedAt, highCount, incomplete }) => (
           <li key={id} className="group flex min-w-0 items-center hover:bg-primary-light first:rounded-t-surface last:rounded-b-surface">
             <Link
               href={`/review?id=${id}`}
-              className="grid min-h-11 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_4rem_2.5rem] items-center gap-2 rounded-control py-2 pl-3 pr-1 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+              className={`grid min-h-11 min-w-0 flex-1 ${incomplete ? 'grid-cols-[minmax(0,1fr)_4rem_auto]' : 'grid-cols-[minmax(0,1fr)_4rem_2.5rem]'} items-center gap-2 rounded-control py-2 pl-3 pr-1 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary`}
             >
               <FileName fileName={fileName} />
               <time dateTime={new Date(savedAt).toISOString()} className="whitespace-nowrap text-right text-auxiliary text-risk-info">
                 {formatRelative(savedAt)}
               </time>
-              <span className="justify-self-center">
-                <span className="sr-only">{highCount > 0 ? `${highCount} 条高危结论` : '无高危结论'}</span>
-                <span aria-hidden="true" className={`flex items-center gap-1 rounded-full px-1.5 text-auxiliary ${highCount > 0 ? 'bg-risk-high-bg font-semibold text-risk-high' : ''}`}>
-                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${highCount > 0 ? 'bg-risk-high' : 'bg-ink3'}`} />
-                  {highCount > 0 && highCount}
+              {incomplete ? (
+                <span className="justify-self-center">
+                  <span className="sr-only">材料可能不完整或部分检查未完成{highCount > 0 && `，已识别部分有 ${highCount} 条高危结论`}</span>
+                  <span aria-hidden="true" title="材料可能不完整或部分检查未完成"
+                    className="whitespace-nowrap rounded-full bg-risk-medium-bg px-1.5 text-auxiliary font-semibold text-risk-medium">
+                    部分{highCount > 0 && ` · ${highCount}`}
+                  </span>
                 </span>
-              </span>
+              ) : (
+                <span className="justify-self-center">
+                  <span className="sr-only">{highCount > 0 ? `${highCount} 条高危结论` : '无高危结论'}</span>
+                  <span aria-hidden="true" className={`flex items-center gap-1 rounded-full px-1.5 text-auxiliary ${highCount > 0 ? 'bg-risk-high-bg font-semibold text-risk-high' : ''}`}>
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${highCount > 0 ? 'bg-risk-high' : 'bg-ink3'}`} />
+                    {highCount > 0 && highCount}
+                  </span>
+                </span>
+              )}
             </Link>
             <button
               type="button"
@@ -117,6 +136,20 @@ export default function RecentReviews() {
           </li>
         ))}
       </ul>
+      {entries.length > 5 && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => {
+            if (expanded && listRef.current) listRef.current.scrollTop = 0;
+            setExpanded(!expanded);
+          }}
+          className="flex min-h-11 w-full items-center justify-center gap-2 rounded-control text-auxiliary font-medium text-primary-dark hover:bg-primary-light focus-visible:outline-primary"
+        >
+          {expanded ? '收起' : `展开其余 ${entries.length - 5} 条（共 ${entries.length} 条）`}
+          <span aria-hidden="true" className={`transition-transform ${expanded ? 'rotate-180' : ''}`}>↓</span>
+        </button>
+      )}
     </section>
   );
 }

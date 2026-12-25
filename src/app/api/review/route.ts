@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { guardRequest } from '@/lib/api/guard';
 import { orderReviewDimensions, otherReviewDimension, reviewDimensionCount, selfCheckDimension } from '@/lib/agent/plan-rules';
 import { reviewContract, reviewContractByDimension, streamReviewDimension } from '@/lib/agent/reviewer';
 import { LLMError } from '@/lib/llm/client';
@@ -9,8 +10,9 @@ import { sanitizeReportText, sanitizeReviewFinding } from '@/lib/review-output';
 export const maxDuration = 60;
 
 const ReviewBaseSchema = z.object({
+  source: z.enum(['pdf', 'image']).optional(),
   mode: z.enum(['fast', 'deep']).optional(),
-  fullText: z.string().refine((text) => text.trim().length > 0),
+  fullText: z.string().max(200_000).refine((text) => text.trim().length > 0),
   contractType: ContractTypeSchema,
 });
 const DimensionIdSchema = z.string().trim().min(1);
@@ -35,6 +37,8 @@ function getErrorMessage(error: unknown): string {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const blocked = guardRequest(request, 'review', { limit: 30, windowMs: 10 * 60_000, maxBytes: 1024 * 1024 });
+  if (blocked) return blocked;
   const input = ReviewRequestSchema.safeParse(await request.json().catch(() => undefined));
   return streamNdjson(async (write) => {
     if (!input.success) {

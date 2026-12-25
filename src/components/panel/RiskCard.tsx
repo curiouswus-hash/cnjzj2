@@ -3,16 +3,19 @@
 import { useEffect, useState, type PointerEvent } from 'react';
 import { selfCheckDimension } from '@/lib/agent/plan-rules';
 import { getReviewDecision, maxChallengeCount } from '@/lib/challenge';
+import { isPendingHigh, pendingHighLabel } from '@/lib/review-summary';
 import { useReviewStore } from '@/lib/store/review';
 import type { RiskItem, Statute } from '@/lib/types';
 import EvidenceChain from './EvidenceChain';
 import RiskChallengeDialog from './RiskChallengeDialog';
 import RiskNegotiationDialog from './RiskNegotiationDialog';
 
+const action = 'h-7 rounded-control border border-border px-2 text-[12px] font-semibold leading-none text-primary-dark enabled:hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary mobile:h-8 mobile:text-[13px]';
+
 const levelStyles = {
-  high: { label: '高危', badge: 'rounded-[3px] bg-risk-high text-[11px] text-white', border: 'border-l-risk-high' },
-  medium: { label: '提示', badge: 'rounded bg-risk-medium-bg text-risk-medium', border: 'border-l-risk-medium' },
-  info: { label: '说明', badge: 'rounded bg-risk-info-bg text-risk-info', border: 'border-l-risk-info' },
+  high: { label: '高危', badge: 'rounded-[4px] bg-risk-high text-[11px] text-surface', border: 'border-l-risk-high' },
+  medium: { label: '提示', badge: 'rounded-[4px] bg-risk-medium-bg text-risk-medium', border: 'border-l-risk-medium' },
+  info: { label: '说明', badge: 'rounded-[4px] bg-risk-info-bg text-risk-info', border: 'border-l-risk-info' },
 };
 
 type Props = {
@@ -33,6 +36,7 @@ function formatStatute({ code, article, text }: Statute) {
 export default function RiskCard({
   risk, dimensionName, mobileLayout, active, onLocate, onChallenge, autoOpenNegotiation, onNegotiationOpened,
 }: Props) {
+  const contractType = useReviewStore(state => state.plan?.contractType);
   const imageLabel = useReviewStore((state) => state.sourceMode === 'image'
     ? state.file?.image?.origin === 'pdf-scan' ? '扫描件识别' : '拍照识别'
     : undefined);
@@ -47,7 +51,7 @@ export default function RiskCard({
   const historyId = `risk-${risk.id}-history`;
   const detailsId = `risk-${risk.id}-details`;
   const historyOpen = historyVisibility !== null;
-  const style = levelStyles[risk.level];
+  const style = isPendingHigh(risk) ? { ...levelStyles.medium, label: pendingHighLabel } : levelStyles[risk.level];
   const compact = risk.level === 'high' && mobileLayout;
   const collapsible = compact || mobileLayout;
   const expanded = !collapsible || detailsExpanded;
@@ -58,9 +62,10 @@ export default function RiskCard({
   const reviewed = upheld || retracted;
   const exactLocation = !isPhoto && risk.quoteRange !== null;
   const canLocate = exactLocation && !checking;
-  const { approxPage, approxPercent } = risk;
+  const { approxPage, approxSourcePage, approxPercent } = risk;
+  const unit = imageLabel === '扫描件识别' ? '页' : '张';
   const photoLocation = approxPage !== undefined && approxPercent !== undefined
-    ? `${imageLabel} · 第 ${approxPage} 页 · 约 ${Math.round(approxPercent * 100)}% 位置`
+    ? `${imageLabel} · 原图第 ${approxSourcePage ?? approxPage} ${unit} · 约 ${Math.round(approxPercent * 100)}% 位置`
     : null;
   const hasQuickLocation = exactLocation || (compact && isPhoto && photoLocation !== null);
   const atLimit = challengeCount >= maxChallengeCount;
@@ -111,6 +116,34 @@ export default function RiskCard({
     }
   }
 
+  const actions = collapsible && (
+    <div className={compact ? 'mt-1 flex items-center justify-end gap-1.5' : 'ml-auto flex shrink-0 items-center gap-1.5'}>
+      {compact && retracted && <span className="mr-auto text-risk-info">已撤回</span>}
+      {hasQuickLocation && (
+        <button data-compact
+          type="button"
+          title={photoLocation ?? undefined}
+          disabled={checking}
+          onClick={(event) => { event.stopPropagation(); onLocate(); }}
+          className={action}
+        >
+          看原文
+        </button>
+      )}
+      <button data-compact
+        type="button"
+        aria-label={expanded ? '收起结论详情' : '展开结论详情'}
+        aria-controls={detailsId}
+        aria-expanded={expanded}
+        disabled={checking}
+        onClick={(event) => { event.stopPropagation(); toggleDetails(); }}
+        className={action}
+      >
+        {expanded ? '收起' : '展开'}
+      </button>
+    </div>
+  );
+
   return (
     <div className="relative">
       <article
@@ -118,55 +151,30 @@ export default function RiskCard({
         data-risk-level={risk.level}
         data-risk-status={risk.status}
         onClick={handleCardClick}
-        className={`relative rounded-control border border-l-[3px] bg-surface px-3 text-auxiliary ${compact ? 'py-1' : 'py-2.5 mobile:py-1.5'} ${retracted ? 'border-l-border' : style.border} ${
-          active ? 'border-primary' : 'border-border'
+        className={`relative rounded-surface border border-l-[3px] bg-surface px-3 text-auxiliary mobile:text-[15px] ${compact ? 'py-1.5' : 'py-2'} ${retracted ? 'border-l-border' : style.border} ${
+          active ? 'border-primary' : 'border-border/80'
         } ${canLocate || collapsible ? 'cursor-pointer hover:border-y-primary/50 hover:border-r-primary/50' : ''}`}
       >
         <div className={retracted ? 'opacity-[0.55]' : undefined}>
           <header className={`flex gap-2 ${collapsible ? 'items-center' : 'items-baseline'} ${retracted && !collapsible ? 'pr-20' : ''}`}>
-            {compact && retracted && <span className="shrink-0 text-risk-info">已撤回</span>}
             <span className={`shrink-0 px-1.5 py-0.5 font-semibold ${style.badge}`}>{style.label}</span>
-            <h4 id={`risk-${risk.id}-title`} className={`min-w-0 break-words text-body font-semibold text-primary-dark ${retracted ? 'line-through' : ''} ${!compact && !expanded ? 'line-clamp-2' : ''}`}>
+            <h4 id={`risk-${risk.id}-title`} className={`min-w-0 break-words text-body mobile:text-[17px] font-semibold text-primary-dark ${retracted ? 'line-through' : ''} ${!compact && !expanded ? 'line-clamp-2' : ''}`}>
               {risk.title}
             </h4>
-            {collapsible && (
-              <div className="ml-auto flex shrink-0 items-center gap-1">
-                {hasQuickLocation && (
-                  <button
-                    type="button"
-                    title={photoLocation ?? undefined}
-                    disabled={checking}
-                    onClick={(event) => { event.stopPropagation(); onLocate(); }}
-                    className={`rounded-control border border-border px-2 font-semibold text-primary enabled:hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${compact ? 'min-h-9' : ''}`}
-                  >
-                    定位
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label={expanded ? '收起结论详情' : '展开结论详情'}
-                  aria-controls={detailsId}
-                  aria-expanded={expanded}
-                  disabled={checking}
-                  onClick={(event) => { event.stopPropagation(); toggleDetails(); }}
-                  className={`rounded-control px-2 text-primary hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${compact ? 'min-h-9' : ''}`}
-                >
-                  {expanded ? '收起' : '展开'}
-                </button>
-              </div>
-            )}
+            {!compact && actions}
           </header>
+          {compact && actions}
           {risk.exaggerated && (
             <p className={`mt-1 break-words font-medium ${retracted ? 'text-black' : 'text-risk-medium'}`}>
               结论可能超出引文范围，请核对原文中的条件和限定
             </p>
           )}
           {isPhoto && (!compact || expanded) && (photoLocation ? (
-            <button
+            <button data-compact
               type="button"
               disabled={checking}
               onClick={(event) => { event.stopPropagation(); onLocate(); }}
-              className="mt-1 min-h-8 rounded-control py-1 text-left text-risk-info underline underline-offset-2 enabled:hover:text-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary mobile:min-h-9"
+              className={`${action} mt-1 text-left underline underline-offset-2`}
             >
               {photoLocation}
             </button>
@@ -179,17 +187,17 @@ export default function RiskCard({
           <div id={detailsId} hidden={!expanded}>
             {!isPhoto && !exactLocation && <p className="mt-1 text-risk-info">该结论未能精确定位到原文，请人工核对</p>}
             <div className="my-2 flex items-start gap-2 rounded-r-control border-l-2 border-l-quote-line bg-quote px-2.5 py-2">
-              <blockquote className="min-w-0 flex-1 whitespace-pre-line break-words font-serif text-body text-gray-800">
+              <blockquote className="min-w-0 flex-1 whitespace-pre-line break-words font-serif text-body mobile:text-[16px] text-gray-800">
                 {risk.quote}
               </blockquote>
               {exactLocation && !collapsible && (
-                <button
+                <button data-compact
                   type="button"
                   disabled={checking}
                   onClick={(event) => { event.stopPropagation(); onLocate(); }}
-                  className="shrink-0 rounded border border-border bg-surface px-2 py-0.5 font-sans font-semibold text-primary-dark enabled:hover:border-primary enabled:hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary mobile:hidden"
+                  className={`${action} shrink-0 bg-surface font-sans mobile:hidden`}
                 >
-                  定位
+                  看原文
                 </button>
               )}
             </div>
@@ -209,7 +217,7 @@ export default function RiskCard({
               <dt className="font-semibold text-primary-dark">建议</dt>
               <dd>{risk.advice}</dd>
             </dl>
-            <EvidenceChain risk={risk} imageLabel={imageLabel} />
+            <EvidenceChain risk={risk} imageLabel={imageLabel} contractType={contractType} />
             {risk.review && (
               <p role="status" className="mt-2 whitespace-pre-line break-words border-t border-border pt-2 text-black">
                 <span className="mr-1 font-semibold">复核理由</span>{risk.review.reason}
@@ -236,7 +244,7 @@ export default function RiskCard({
               onPointerEnter={atLimit ? previewHistory : undefined}
               onClick={(event) => event.stopPropagation()}
             >
-              <button
+              <button data-compact
                 type="button"
                 disabled={!canChallenge}
                 title={atLimit ? undefined : '指出这条哪里判断错了，AI 会重新核查，可能撤回结论'}
@@ -245,27 +253,28 @@ export default function RiskCard({
                   setHistoryVisibility(null);
                   setChallengeOpen(true);
                 }}
-                className="rounded-control border border-border px-2.5 py-1 font-medium text-primary-dark enabled:hover:border-primary enabled:hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:pointer-events-none disabled:border-transparent disabled:bg-page disabled:text-risk-info mobile:px-3 mobile:py-2.5"
+                className={`${action} disabled:pointer-events-none disabled:border-transparent disabled:bg-page disabled:text-risk-info`}
               >
                 {challengeLabel}
               </button>
               {challengeCount === 0 && (
-                <span id={`risk-${risk.id}-challenge-description`} className="text-[10px] text-risk-info mobile:sr-only">可推翻</span>
+                <span id={`risk-${risk.id}-challenge-description`} className="text-auxiliary text-risk-info mobile:sr-only">可推翻</span>
               )}
-              <button
+              <button data-compact
                 type="button"
                 aria-haspopup="dialog"
+                aria-label={`怎么谈：生成“${risk.title}”的协商建议`}
                 disabled={checking}
                 onClick={() => {
                   setHistoryVisibility(null);
                   setNegotiationOpen(true);
                 }}
-                className="order-1 whitespace-nowrap rounded-control border border-border px-2.5 py-1 font-medium text-primary-dark enabled:hover:border-primary enabled:hover:bg-primary-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:text-risk-info mobile:order-none mobile:whitespace-normal mobile:px-3 mobile:py-2.5"
+                className={`${action} order-1 whitespace-nowrap disabled:text-risk-info mobile:order-none mobile:whitespace-normal`}
               >
-                怎么跟对方说
+                怎么谈
               </button>
               {challengeHistory.length > 0 && (
-                <button
+                <button data-compact
                   type="button"
                   disabled={checking}
                   aria-label={atLimit ? '查看复核历史' : undefined}
@@ -273,7 +282,7 @@ export default function RiskCard({
                   aria-expanded={historyOpen}
                   onPointerEnter={previewHistory}
                   onClick={() => setHistoryVisibility((current) => current === 'open' ? null : 'open')}
-                  className="flex min-h-8 min-w-8 items-center justify-center gap-1 rounded px-1.5 py-1 text-risk-info hover:bg-primary-light hover:text-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary mobile:col-span-2 mobile:justify-self-end"
+                  className={`${action} flex items-center justify-center gap-1 mobile:col-span-2 mobile:justify-self-end`}
                 >
                   {!atLimit && `已复核 ${challengeCount} 次`}
                   <svg aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" className={`size-3 ${historyOpen ? 'rotate-180' : ''}`}>
@@ -302,7 +311,7 @@ export default function RiskCard({
           {negotiationOpen && !checking && (
             <RiskNegotiationDialog risk={risk} onClose={() => setNegotiationOpen(false)} />
           )}
-          {dimensionName && <p className="mt-1 text-[11px] leading-4 text-ink3">{dimensionName}</p>}
+          {dimensionName && <p className="mt-1 hidden text-auxiliary mobile:block text-risk-info">{dimensionName}</p>}
         </footer>
         {checking && (
           <div role="status" className="absolute inset-0 z-10 grid place-items-center rounded-control bg-surface/80 px-3 text-center text-body font-semibold text-primary-dark">
@@ -312,6 +321,7 @@ export default function RiskCard({
         {challengeOpen && canChallenge && (
           <RiskChallengeDialog
             riskTitle={risk.title}
+            hasStatute={!!basisStatute}
             initialReason={draftReason}
             history={challengeHistory}
             onCancel={() => setChallengeOpen(false)}

@@ -1,7 +1,8 @@
 'use client';
 
 import { selfCheckDimension } from '@/lib/agent/plan-rules';
-import type { RiskItem, RiskVerification, ToolTrace } from '@/lib/types';
+import type { ContractType, RiskItem, RiskVerification, ToolTrace } from '@/lib/types';
+import { isPendingHigh, pendingHighLabel } from '@/lib/review-summary';
 
 const verificationText = {
   supported: '通过：结论中的事实均能在引文中找到依据',
@@ -42,7 +43,7 @@ function ToolCalculations({ tools }: { tools?: ToolTrace[] }) {
         const reference = result.applicable === false || result.referenceOnly === true;
         const notes = Array.isArray(result.notes) ? result.notes.filter((note): note is string => typeof note === 'string') : [];
         const visibleNotes = reference
-          ? [notes.find((note) => /不直接适用|仅作参照/.test(note)), notes.find((note) => note.includes('不构成法律意见'))]
+          ? [notes.find((note) => /不直接适用|仅作参照/.test(note))]
           : notes.slice(0, 2);
         const values = calculationFields.flatMap(([key, label, unit]) => {
           const value = result[key] ?? input[key];
@@ -55,19 +56,21 @@ function ToolCalculations({ tools }: { tools?: ToolTrace[] }) {
               <code className="font-semibold text-primary-dark">{name}</code>
               {reference && <span className="rounded-[5px] bg-risk-medium-bg px-1.5 py-0.5 font-semibold text-risk-medium">仅参照 · 不直接适用本协议</span>}
             </div>
-            <p>{summary}</p>
+            <p>{summary.replace(/^【仅参照】\s*/u, '')}</p>
             {values.length > 0 && <p className="font-medium tabular-nums text-primary-dark">{values.join(' · ')}</p>}
             {typeof result.law === 'string' && <p>{reference ? '参照条文：' : '依据：'}{result.law}</p>}
             {visibleNotes.map((note) => note && <p key={note} className="text-risk-info">{note}</p>)}
           </div>
         );
       })}
-      <p className="text-risk-info">以上为确定性计算，仅作参考。三方、实习、租房协议不直接适用劳动合同法规则，本工具不判定条款的合法性或效力。</p>
+      <p className="text-risk-info">计算结果仅供参考。</p>
     </section>
   );
 }
 
-function Retrieval({ risk }: { risk: RiskItem }) {
+const contractLabels = { tripartite: '三方协议', internship: '实习协议', lease: '租房合同' };
+
+function Retrieval({ risk, contractType }: { risk: RiskItem; contractType?: ContractType }) {
   if (risk.dimensionId === selfCheckDimension.id) return <p>合同自检，无需检索法条</p>;
   const { retrieval, statute } = risk;
   return (
@@ -76,7 +79,7 @@ function Retrieval({ risk }: { risk: RiskItem }) {
       {!!retrieval?.candidates?.length && (
         <ul aria-label="检索候选" className="my-1 flex flex-wrap gap-1">
           {retrieval.candidates.map(({ id, code, article, selected }) => {
-            const chosen = selected ?? id === retrieval.selectedId;
+            const chosen = statute && (selected ?? id === retrieval.selectedId);
             return (
               <li key={id} className={`max-w-full rounded px-1.5 py-0.5 ${chosen ? 'bg-primary-light font-semibold text-primary-dark' : 'bg-surface text-risk-info'}`}>
                 {code}{article}{chosen && ' · 已选'}
@@ -84,6 +87,9 @@ function Retrieval({ risk }: { risk: RiskItem }) {
             );
           })}
         </ul>
+      )}
+      {statute && contractType && (
+        <p className="mt-1 text-auxiliary font-medium text-primary">适用性核对 · 适用于{contractLabels[contractType]}</p>
       )}
       <p>{statute ? `最终引用 · ${statute.code}${statute.article}。${statute.text}` : '未引用具体法条，依据一般法律原则'}</p>
     </>
@@ -135,11 +141,11 @@ function EditReview({ edit }: { edit?: RiskVerification['edit'] }) {
   );
 }
 
-export default function EvidenceChain({ risk, imageLabel }: { risk: RiskItem; imageLabel?: string }) {
+export default function EvidenceChain({ risk, imageLabel, contractType }: { risk: RiskItem; imageLabel?: string; contractType?: ContractType }) {
   const { verification, challengeHistory, level, confidence } = risk;
   const [label, explanation] = grading[level];
   return (
-    <details className="mt-2 cursor-auto rounded-control bg-quote px-2.5 [overflow-wrap:anywhere]"
+    <details className="mt-2 scroll-mt-12 cursor-auto rounded-control bg-quote px-2.5 [overflow-wrap:anywhere]"
       onClick={(event) => event.stopPropagation()}
       onToggle={({ currentTarget }) => {
         if (!currentTarget.open) return;
@@ -151,6 +157,7 @@ export default function EvidenceChain({ risk, imageLabel }: { risk: RiskItem; im
       <summary className="min-h-11 cursor-pointer rounded-control py-3 font-semibold text-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
         AI 怎么判断的
       </summary>
+      <p className="mb-2 text-auxiliary text-risk-info">原文 → 法条/检索 → 逐句核验 → 试改 → 结论</p>
       <ol className="list-decimal space-y-3 pl-4 pb-3 marker:font-semibold marker:text-primary-dark [&_h5]:font-semibold [&_h5]:text-primary-dark">
         <li>
           <h5>原文定位</h5>
@@ -162,7 +169,7 @@ export default function EvidenceChain({ risk, imageLabel }: { risk: RiskItem; im
         </li>
         <li>
           <h5>检索依据</h5>
-          <Retrieval risk={risk} />
+          <Retrieval risk={risk} contractType={contractType} />
           <ToolCalculations tools={risk.tools} />
         </li>
         <li>
@@ -177,7 +184,7 @@ export default function EvidenceChain({ risk, imageLabel }: { risk: RiskItem; im
         </li>
         <li>
           <h5>结论</h5>
-          <p>{label} · 证据完整度{completeness[confidence]}</p>
+          <p>{isPendingHigh(risk) ? pendingHighLabel : label} · 证据完整度{completeness[confidence]}</p>
           <p>{explanation}</p>
           {risk.exaggerated && <p>结论可能超出引文范围，已降低风险等级。</p>}
           {verification?.status === 'pending' && <p>核验尚未完成，请人工确认原文条件。</p>}

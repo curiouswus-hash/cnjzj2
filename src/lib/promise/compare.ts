@@ -59,10 +59,10 @@ function months(value: string) {
 function amount(value: string) {
   const text = numericText(value);
   if (/[至~～—-]/.test(text)) return null;
-  const money = /(\d+(?:\.\d+)?万?|[零一二三四五六七八九十百千]+(?:万[零一二三四五六七八九十百千]*)?)(?:元|(?<=万)|$)/g;
+  const money = /(?:(\d+(?:\.\d+)?万?|[零一二三四五六七八九十百千]+(?:万[零一二三四五六七八九十百千]*)?)(?:元|$))|(\d+(?:\.\d+)?万|[零一二三四五六七八九十百千]+万[零一二三四五六七八九十百千]*)/g;
   const amounts = new Set<number>();
   for (const m of text.matchAll(money)) {
-    const n = Math.round(numberOf(m[1]!) * 100) / 100;
+    const n = Math.round(numberOf((m[1] ?? m[2])!) * 100) / 100;
     if (Number.isFinite(n)) amounts.add(n);
   }
   return amounts.size === 1 ? [...amounts][0]! : null;
@@ -151,7 +151,7 @@ function compareField(key: PromiseFieldKey, label: string, a: string, b: string)
       return judgement('better', 'info', details + '，劳动报酬提高。', '劳动合同提高了报酬，能否书面确认新的薪资标准？');
     }
     if (before === after) return match(`两份文件的${label}均为 ${before} ${money ? '元' : '个月'}。`);
-    if (key === 'contractTerm') return judgement('different', 'info', details + '，请核对合同期限。');
+    if (key === 'contractTerm') return judgement('different', 'info', details + '，请核对合同期限。', `三方约定合同期限为 ${a}，劳动合同为 ${b}，以哪个为准？`);
     if (after < before) return judgement('better', 'info', details + `，${label}${money ? '降低' : '缩短'}。`,
       `劳动合同中的${label}调整为 ${b}，能否书面确认按新约定执行？`);
     return judgement('downgrade', 'high', details + `，${label}${money ? '增加' : '延长'}，需书面确认。`,
@@ -172,13 +172,14 @@ function checkLimit(result: ReturnType<typeof judgement>, labor: PromiseTerms) {
   const trial = months(labor.probation.value!);
   if (trial == null || trial <= maxMonths) return result;
   const duration = isTaskBased ? '以完成一定工作任务为期限' : isOpenEnded ? '无固定期限' : `期限 ${contractTermMonths} 个月`;
+  const prefix = result.status === 'match' ? '两份文件的试用期约定一致，但' : result.explanation;
   return judgement('downgrade', 'high',
-    result.explanation + `按劳动合同${duration}，法定试用期上限为 ${maxMonths} 个月（《劳动合同法》第十九条），约定的 ${trial} 个月超过法定上限。`,
+    prefix + `按劳动合同${duration}，法定试用期上限为 ${maxMonths} 个月（《劳动合同法》第十九条），约定的 ${trial} 个月超过法定上限。`,
     `劳动合同${duration}，试用期 ${trial} 个月超过法定上限 ${maxMonths} 个月，如何调整？`);
 }
 
 export function comparePromiseTerms(tripartite: PromiseTerms, labor: PromiseTerms): PromiseComparison {
-  const counts = { high: 0, medium: 0, info: 0 };
+  const counts = { high: 0, medium: 0, info: 0, none: 0, unclear: 0 };
   const questions: Record<PromiseSeverity, string[]> = { high: [], medium: [], info: [], none: [] };
   const rows = PROMISE_FIELDS.map(({ key, label }): PromiseRow => {
     const comparable = (term: string | null) => {
@@ -190,14 +191,46 @@ export function comparePromiseTerms(tripartite: PromiseTerms, labor: PromiseTerm
     const b = comparable(labor[key].value);
     const result = compareField(key, label, a, b);
     const { question, ...row } = key === 'probation' && b ? checkLimit(result, labor) : result;
-    if (row.severity !== 'none') counts[row.severity]++;
+    counts[row.severity]++;
+    if (row.severity === 'none' && row.status === 'unknown') counts.unclear++;
     if (row.status !== 'match' && row.status !== 'unknown') {
       questions[row.severity].push(question ?? '劳动合同与三方约定不一致的地方，以哪份为准？请书面说明。');
     }
     return { key, label, tripartite: tripartite[key], labor: labor[key], ...row };
   });
   const { high, medium } = counts;
-  const headline = high > 0 ? `发现 ${high} 处可能缩水或新增负担，建议入职前书面确认`
+  const headline = high > 0
+    ? (medium > 0 ? `发现 ${high} 处高危、${medium} 处需核对，建议入职前书面确认` : `发现 ${high} 处需要重点确认，建议入职前书面确认`)
     : medium > 0 ? `有 ${medium} 处需要核对` : '未发现明显缩水，仍需核对空白、附件与口头承诺';
   return { rows, ...counts, headline, questions: [...new Set([...questions.high, ...questions.medium, ...questions.info])].slice(0, 5) };
+}
+
+const statusLabels = {
+  match: '一致', better: '更好', different: '不一致',
+  missing: '劳动合同缺失', new_burden: '新增负担', unknown: '未明确',
+};
+
+export function promiseStatusLabel(row: Pick<PromiseRow, 'key' | 'status' | 'explanation'>): string {
+  if (row.status !== 'downgrade') return statusLabels[row.status];
+  switch (row.key) {
+    case 'probation': return row.explanation.includes('超过法定上限') ? '超过法定上限' : '试用期延长';
+    case 'salary': return '报酬降低';
+    case 'penalty': return '违约金提高';
+    case 'servicePeriod': return '服务期延长';
+    case 'hukou': return '落户承诺缩水';
+    default: return '可能更不利';
+  }
+}
+
+export function splitRows(rows: readonly PromiseRow[]) {
+  const visible: PromiseRow[] = [];
+  const remaining: PromiseRow[] = [];
+  for (const row of rows) {
+    if (row.severity === 'high' || row.severity === 'medium' || row.status === 'different' || row.status === 'missing') {
+      visible.push(row);
+    } else {
+      remaining.push(row);
+    }
+  }
+  return { visible, remaining };
 }

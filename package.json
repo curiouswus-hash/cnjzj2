@@ -6,12 +6,15 @@
     "mcp": "tsx mcp-server/index.ts",
     "test:mcp": "node scripts/test-mcp.mjs",
     "eval:ablation": "node scripts/eval-ablation.mjs",
+    "eval:traps": "node scripts/eval-traps.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "postinstall": "node scripts/copy-pdf-worker.mjs"
   },
   "dependencies": {
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
     "next": "14.2.35",
     "openai": "7.66.0",
     "pdfjs-dist": "3.11.174",

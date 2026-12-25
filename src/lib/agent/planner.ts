@@ -1,6 +1,6 @@
 import type { ContractType, ReviewPlan } from '@/lib/types';
 import { toReviewPlan } from '@/lib/llm/schema';
-import { detectContractType, reviewDimensionNames, type ReviewDimensionName } from './plan-rules';
+import { detectContractTypeDetailed, reviewDimensionNames, type ReviewDimensionName } from './plan-rules';
 
 const reviewReasons = {
   主体与签署效力: '核对签约各方的身份、签章要求和协议生效条件。',
@@ -26,10 +26,15 @@ const reviewReasons = {
   提前解约与违约责任: '核对提前解约的条件和各方违约责任。',
 } satisfies Record<ReviewDimensionName, string>;
 
-export function generatePlan(fullText: string, hint?: ContractType): ReviewPlan | null {
-  const contractType = hint ?? detectContractType(fullText);
-  if (!contractType) return null;
+export function generatePlan(fullText: string, hint?: ContractType, fileName?: string): ReviewPlan | null {
+  return generatePlanDetailed(fullText, hint, fileName).data;
+}
+
+export function generatePlanDetailed(fullText: string, hint?: ContractType, fileName?: string) {
+  const detection = hint ? undefined : detectContractTypeDetailed(fullText, fileName);
+  const contractType = hint ?? detection?.type;
+  if (!contractType) return { data: null, detection };
 
   const dimensions = reviewDimensionNames[contractType].map((name) => ({ name, reason: reviewReasons[name] }));
-  return toReviewPlan({ contractType, dimensions });
+  return { data: toReviewPlan({ contractType, dimensions }), detection };
 }

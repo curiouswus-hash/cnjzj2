@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import { copyText } from '@/lib/clipboard';
 import { readNegotiation, requestNegotiation } from '@/lib/store/negotiation';
 import { useReviewStore } from '@/lib/store/review';
 import type { NegotiationTone, RiskItem } from '@/lib/types';
@@ -16,6 +17,7 @@ type CopyFeedback = { tone: NegotiationTone; script: string; success: boolean };
 export default function RiskNegotiationDialog({ risk, onClose }: Props) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const scriptRef = useRef<HTMLDivElement>(null);
   const [tone, setTone] = useState<NegotiationTone>('soft');
   const [regeneration, setRegeneration] = useState(0);
   const [regenerating, setRegenerating] = useState(false);
@@ -74,12 +76,8 @@ export default function RiskNegotiationDialog({ risk, onClose }: Props) {
 
   async function copy() {
     if (!script || loading) return;
-    try {
-      await navigator.clipboard.writeText(script);
-      setCopyFeedback({ tone, script, success: true });
-    } catch {
-      setCopyFeedback({ tone, script, success: false });
-    }
+    const success = await copyText(script, scriptRef.current);
+    setCopyFeedback({ tone, script, success });
   }
 
   return (
@@ -134,7 +132,7 @@ export default function RiskNegotiationDialog({ risk, onClose }: Props) {
               <p role="status" className="text-auxiliary text-risk-medium">表述可能不完整，可重新生成再试一次。</p>
             )}
             {script && (
-              <div className="select-text space-y-2.5 whitespace-pre-wrap break-words text-body leading-[1.9] selection:bg-primary-light selection:text-primary-dark">
+              <div ref={scriptRef} className="select-text space-y-2.5 whitespace-pre-wrap break-words text-body leading-[1.9] selection:bg-primary-light selection:text-primary-dark">
                 {script.split('\n\n').map((paragraph, index) => <p key={index}>{paragraph}</p>)}
               </div>
             )}

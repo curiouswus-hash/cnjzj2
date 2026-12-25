@@ -2,10 +2,10 @@
 
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { DocIndex, PhotoReviewFile } from '@/lib/types';
-import { ocrResultSchema } from './blocks';
-import { buildPhotoReview, maxPhotoPages, readAsDataUrl, type RecognizedPhoto } from './photo';
+import { parseOcrPage } from './blocks';
+import { buildPhotoReview, readAsDataUrl, type RecognizedPhoto } from './photo';
 
-export const maxScannedPdfPages = maxPhotoPages;
+export const maxScannedPdfPages = 80;
 
 export class ScannedPdfError extends Error {
   constructor(message: string, readonly page?: number) {
@@ -33,14 +33,17 @@ export function scanFileName(fileName: string) {
   return `扫描件-${Array.from(clean).slice(0, 40).join('') || '合同'}`;
 }
 
-export function buildScannedPdfReview(pages: RecognizedPhoto[], totalPages: number, fileName: string) {
+export function buildScannedPdfReview(pages: RecognizedPhoto[], totalPages: number, fileName: string, failedPages: number[] = []) {
   if (totalPages <= 0 || !pages.length) throw new ScannedPdfError('这份 PDF 没有可识别的页面。');
-  const { file, docIndex } = buildPhotoReview(pages, [], {
-    fileName: scanFileName(fileName), origin: 'pdf-scan', sourceFileName: fileName,
+  if (pages.length + failedPages.length > maxScannedPdfPages) {
+    throw new ScannedPdfError(`扫描件最多识别前 ${maxScannedPdfPages} 页。`);
+  }
+  const { file, docIndex } = buildPhotoReview(pages, failedPages, {
+    fileName: scanFileName(fileName), origin: 'pdf-scan', sourceFileName: fileName, maxPages: maxScannedPdfPages,
   });
   return {
     file,
-    docIndex: { ...docIndex, totalPages, pageCount: pages.length, truncated: totalPages > pages.length },
+    docIndex: { ...docIndex, totalPages, pageCount: pages.length, truncated: totalPages > pages.length + failedPages.length },
   };
 }
 
@@ -115,9 +118,9 @@ async function recognizePage(pdf: PDFDocumentProxy, page: number, total: number,
         body: JSON.stringify({ imageBase64 }), signal,
       });
       if (!response.ok) throw new Error('扫描件识别失败');
-      const { blocks } = ocrResultSchema.parse(await response.json());
+      const { blocks, page: pageMeta } = parseOcrPage(await response.text());
       if (!blocks.length) throw new Error('未识别到文字');
-      return { fileBuffer: await blob.arrayBuffer(), width, height, blocks };
+      return { fileBuffer: await blob.arrayBuffer(), width, height, blocks, pageMeta };
     } catch {
       signal?.throwIfAborted();
       if (attempt === 0) await waitForRetry(signal);
@@ -147,13 +150,24 @@ export async function recognizeScannedPdf(
     const totalPages = pdf.numPages;
     const limit = Math.min(totalPages, maxScannedPdfPages, Math.floor(maxPages));
     const pages: RecognizedPhoto[] = [];
+    const failedPages: number[] = [];
     for (let page = 1; page <= limit; page++) {
-      pages.push(await recognizePage(pdf, page, limit, opts));
+      try {
+        pages.push({ ...(await recognizePage(pdf, page, limit, opts)), sourcePage: page });
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (!(error instanceof ScannedPdfError)) throw error;
+        failedPages.push(page);
+        if (failedPages.length >= 3) {
+          throw new ScannedPdfError(`第 ${page} 页识别失败，且失败页已达 3 页，已停止识别；请重试或改用文字版 PDF。`, page);
+        }
+      }
     }
     signal?.throwIfAborted();
+    if (!pages.length) throw new ScannedPdfError('没有识别出可用的页面，请重试或改用文字版 PDF。');
     return {
-      ...buildScannedPdfReview(pages, totalPages, fileName),
-      totalPages, scannedPages: pages.length, truncated: totalPages > pages.length,
+      ...buildScannedPdfReview(pages, totalPages, fileName, failedPages),
+      totalPages, scannedPages: pages.length, truncated: totalPages > pages.length + failedPages.length,
     };
   } finally {
     await pdf.destroy();

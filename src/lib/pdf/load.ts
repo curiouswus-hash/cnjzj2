@@ -1,5 +1,5 @@
 import * as pdfjsModule from 'pdfjs-dist';
-import type { PDFPageProxy } from 'pdfjs-dist';
+import type { PDFPageProxy, PDFWorker } from 'pdfjs-dist';
 import type { TextContent } from 'pdfjs-dist/types/src/display/api';
 
 // pdfjs-dist 3.x ships CommonJS: the Next.js bundle exposes its exports on the
@@ -47,17 +47,37 @@ export function getPdfPageTextContent(buffer: ArrayBuffer, page: PDFPageProxy, s
   return cachedRead;
 }
 
-export function loadPdfDocument(buffer: ArrayBuffer) {
-  if (typeof window !== 'undefined') {
-    GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js';
-  }
+if (typeof window !== 'undefined') GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js';
 
+export async function createPdfWorker(signal?: AbortSignal) {
+  if (signal?.aborted) return null;
+  const worker = new pdfjs.PDFWorker();
+  try {
+    // Destroying a PDF.js 3 worker during its handshake rejects its readiness promise.
+    await worker.promise;
+  } catch (error) {
+    worker.destroy();
+    throw error;
+  }
+  if (signal?.aborted) {
+    worker.destroy();
+    return null;
+  }
+  signal?.addEventListener('abort', () => worker.destroy(), { once: true });
+  return worker;
+}
+
+export function loadPdfDocument(buffer: ArrayBuffer, options: { worker?: PDFWorker; offline?: boolean } = {}) {
   // Keep the uploaded buffer available when PDF.js transfers its copy to the worker.
   return getDocument({
     data: buffer.slice(0),
     isEvalSupported: false,
-    cMapUrl: '/cmaps/',
-    cMapPacked: true,
-    standardFontDataUrl: '/standard_fonts/',
+    worker: options.worker,
+    // Local templates must not trigger secondary font or character-map downloads.
+    ...(!options.offline && {
+      cMapUrl: '/cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: '/standard_fonts/',
+    }),
   });
 }

@@ -1,12 +1,14 @@
 'use client';
 
+import ModuleHeader from './ModuleHeader';
 import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { otherReviewDimension, selfCheckDimension } from '@/lib/agent/plan-rules';
 import { compareRiskOrder } from '@/lib/agent/risk-summary';
+import { getDecisionSummary, isCurrentHighRisk, isPendingHigh, type ReviewCoverage } from '@/lib/review-summary';
 import { getReviewDecision } from '@/lib/challenge';
 import type { SafetyReport } from '@/lib/safety/scam-check';
-import type { ReviewDimension, RiskItem } from '@/lib/types';
-import DecisionCard from './DecisionCard';
+import type { ContractType, ReviewDimension, RiskItem } from '@/lib/types';
+import DecisionCard, { type FeatureAction } from './DecisionCard';
 import PlanTree from './PlanTree';
 import RiskCard from './RiskCard';
 import SafetyBanner from './SafetyBanner';
@@ -21,16 +23,20 @@ export type RiskListHandle = {
   locateRisk: (riskId: string) => void;
 };
 
+type RiskFilter = 'focus' | 'all' | 'high';
 type JumpTarget = { elementId: string; source: keyof typeof jumpHighlight };
 type FindingGroup = { id: string; name: string; items: RiskItem[] };
 
 type Props = {
+  contractType?: ContractType;
+  isPhoto?: boolean;
+  features?: FeatureAction[];
   safety?: SafetyReport;
+  coverage?: ReviewCoverage;
   onLocateSafetyRange?: (range: { start: number; end: number }) => void;
   dimensions: ReviewDimension[];
   risks: RiskItem[];
   activeId: string | null;
-  auditExpanded: boolean;
   mobileLayout: boolean;
   afterFindings?: ReactNode;
   onExport?: () => void;
@@ -41,10 +47,6 @@ type Props = {
   onNegotiationOpened?: () => void;
   onChallenge: (risk: RiskItem, reason: string) => Promise<void>;
 };
-
-function isCurrentHighRisk(risk: RiskItem) {
-  return risk.level === 'high' && getReviewDecision(risk) !== 'retract';
-}
 
 function groupFindings(dimensions: ReviewDimension[], risks: RiskItem[]) {
   const byDimension = new Map<string, RiskItem[]>();
@@ -68,20 +70,31 @@ function groupFindings(dimensions: ReviewDimension[], risks: RiskItem[]) {
 }
 
 const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
-  { dimensions, risks, activeId, auditExpanded, mobileLayout, afterFindings, onLocate, onChallenge,
-    negotiationRequestId, onNegotiate, onNegotiationOpened, onExport, onStartCoach, safety, onLocateSafetyRange },
+  { contractType, isPhoto, features, dimensions, risks, activeId, mobileLayout, afterFindings, onLocate, onChallenge,
+    negotiationRequestId, onNegotiationOpened, onExport, onStartCoach, safety, coverage, onLocateSafetyRange },
   ref,
 ) {
   const listRef = useRef<HTMLDivElement>(null);
-  const [highOnly, setHighOnly] = useState(false);
+  const [filter, setFilter] = useState<RiskFilter>('focus');
   const [activeGroupId, setActiveGroupId] = useState<string>();
   const [target, setTarget] = useState<JumpTarget | null>(null);
   const [highlighted, setHighlighted] = useState<JumpTarget | null>(null);
   const dimensionsById = new Map(dimensions.map((dimension) => [dimension.id, dimension]));
   const complete = dimensions.length > 0 && dimensions.every(({ status }) => status === 'done');
   const highRisks = useMemo(() => risks.filter(isCurrentHighRisk), [risks]);
-  const displayGroups = useMemo(() => groupFindings(dimensions, highOnly ? highRisks : risks),
-    [dimensions, highOnly, highRisks, risks]);
+  const decision = useMemo(() => getDecisionSummary(risks, coverage, contractType), [risks, coverage, contractType]);
+  const focusRisks = useMemo(() => {
+    const byId = new Map([...highRisks, ...decision.topFixes].map(risk => [risk.id, risk]));
+    // 没有优先项时仍展示普通提示，但照片待核验线索仅在「全部」展示。
+    if (!byId.size) return isPhoto ? risks.filter(risk => !isPendingHigh(risk)) : risks;
+    return [...byId.values()].sort(compareRiskOrder);
+  }, [highRisks, decision, risks, isPhoto]);
+  const focusSet = useMemo(() => new Set(focusRisks.map(risk => risk.id)), [focusRisks]);
+  const visibleRisks = filter === 'high' ? highRisks : filter === 'focus' ? focusRisks : risks;
+  const displayGroups = useMemo(() => groupFindings(dimensions, visibleRisks), [dimensions, visibleRisks]);
+  const filters: [RiskFilter, string, number][] = [
+    ['focus', '重点', focusRisks.length], ['all', '全部', risks.length], ['high', '高危', highRisks.length],
+  ];
   const dimensionsWithFindings = new Set(risks.map(({ dimensionId }) => dimensionId));
   const uncertainRisks = risks
     .filter(({ level, confidence, quoteRange }) => level !== 'high' && confidence === 'low' && quoteRange === null)
@@ -90,7 +103,9 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
   const usesClassification = dimensionsById.has(otherReviewDimension.id);
 
   function showRisk(risk: RiskItem, source: JumpTarget['source']) {
-    if (!isCurrentHighRisk(risk)) setHighOnly(false);
+    if ((filter === 'high' && !isCurrentHighRisk(risk)) || (filter === 'focus' && !focusSet.has(risk.id))) {
+      setFilter('all');
+    }
     setHighlighted(null);
     setTarget({ elementId: `risk-${risk.id}`, source });
   }
@@ -174,12 +189,12 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
     const hasRisk = items.some((risk) => risk.level !== 'info' && getReviewDecision(risk) !== 'retract');
     return (
       <section data-dim-id={id} aria-labelledby={headingId} className={`scroll-mt-2 ${index > 0 ? 'mt-6' : ''}`}>
-        <header id={headingId} className="group-header sticky top-0 z-10 flex h-10 scroll-mt-2 items-center gap-2 border-b border-border bg-surface px-3 text-[13px] font-medium">
+        <header id={headingId} className="group-header sticky top-0 z-10 flex h-8 scroll-mt-2 items-center gap-2 border-b border-border bg-surface/95 px-3 text-[12.5px] font-medium backdrop-blur-sm mobile:h-9">
           <span role="img" aria-label={hasRisk ? '有风险' : '无风险'} className={`size-2 shrink-0 rounded-[50%] ${hasRisk ? 'bg-primary' : 'bg-success'}`} />
           <h3 className="min-w-0 truncate text-primary-dark" title={name}>{name}</h3>
-          <span className="ml-auto shrink-0 tabular-nums text-ink3">{items.length} 条</span>
+          <span className="ml-auto shrink-0 tabular-nums text-risk-info">{items.length} 条</span>
         </header>
-        <ul className="space-y-2 px-3 pt-2">
+        <ul className="space-y-1.5 px-3 pt-2">
           {items.map((risk) => {
             const elementId = `risk-${risk.id}`;
             return (
@@ -189,7 +204,7 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
                 tabIndex={-1}
                 data-audit-highlight={(highlighted?.elementId === elementId && highlighted.source === 'audit') || undefined}
                 data-uncertain-highlight={(highlighted?.elementId === elementId && highlighted.source === 'uncertainty') || undefined}
-                className={`risk-enter scroll-mt-12 rounded-control focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-ink3 ${highlightClass(elementId)}`}
+                className={`risk-enter scroll-mt-12 rounded-control focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-primary ${highlightClass(elementId)}`}
               >
                 <RiskCard
                   risk={risk}
@@ -216,9 +231,9 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
   const followup = (
     <div className={lastGroup ? 'mt-3' : undefined}>
       {!lastGroup && <h3 className="px-4 pb-2 text-body font-medium text-primary-dark">审查计划</h3>}
-      {!highOnly && uncertainRisks.length > 0 && (
+      {filter !== 'high' && uncertainRisks.length > 0 && (
         <details className="mx-3 mb-3 rounded-control border border-border bg-quote px-3 text-risk-info">
-          <summary className="min-h-11 cursor-pointer rounded-control py-3 text-auxiliary font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink3">
+          <summary className="h-8 cursor-pointer rounded-control py-1.5 text-[12px] font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
             {uncertaintyHeading} · {uncertainRisks.length} 条
           </summary>
           <p className="text-auxiliary">建议人工核对</p>
@@ -226,11 +241,11 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
             {uncertainRisks.map((risk) => (
               <li key={risk.id} className="flex min-h-8 items-center gap-2 py-0.5">
                 <span title={risk.title} className="min-w-0 flex-1 truncate text-auxiliary">{risk.title}</span>
-                <button
+                <button data-compact
                   type="button"
                   aria-label={`查看「${risk.title}」`}
                   onClick={() => showRisk(risk, 'uncertainty')}
-                  className="shrink-0 rounded-control border border-border px-2.5 py-0.5 text-auxiliary font-medium hover:bg-page hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink3"
+                  className="h-7 shrink-0 rounded-control border border-border px-2 text-[12px] font-medium leading-none mobile:h-8 hover:bg-page hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
                 >
                   查看
                 </button>
@@ -239,7 +254,6 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
           </ul>
         </details>
       )}
-      {afterFindings}
       {dimensions.map(({ id, name, status, checkedKeywordCount, missingKeywords, error }) => {
         const hasFindings = dimensionsWithFindings.has(id);
         if (hasFindings && !error && !missingKeywords?.length) return null;
@@ -267,54 +281,52 @@ const RiskList = forwardRef<RiskListHandle, Props>(function RiskList(
           </section>
         );
       })}
+      {afterFindings}
     </div>
   );
 
   return (
     <>
       {(risks.length > 0 || complete) && (
-        <div role="group" aria-label="筛选审查结论" className="flex shrink-0 gap-1 px-3 pb-1 mobile:pt-1">
-          {[false, true].map((onlyHigh) => (
-            <button
-              key={String(onlyHigh)}
+        <div role="group" aria-label="筛选审查结论" className="flex shrink-0 gap-1.5 border-b border-brand-line px-3 py-0.5">
+          {filters.map(([id, label, count]) => (
+            <button data-compact
+              key={id}
               type="button"
-              aria-pressed={highOnly === onlyHigh}
+              aria-pressed={filter === id}
               aria-controls="review-findings"
               onClick={() => {
-                setHighOnly(onlyHigh);
+                setFilter(id);
                 listRef.current?.scrollTo({ top: 0 });
               }}
-              className="rounded-control px-3 py-1.5 text-auxiliary font-semibold tabular-nums text-risk-info hover:bg-page aria-pressed:bg-primary-light aria-pressed:text-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary mobile:min-h-10"
+              className="h-8 rounded-[999px] px-2.5 text-[12.5px] leading-none mobile:text-[13px] font-semibold tabular-nums text-risk-info hover:bg-page aria-pressed:bg-primary-light aria-pressed:text-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
             >
-              {onlyHigh ? `只看高危 ${highRisks.length}` : `全部 ${risks.length}`}
+              {label} {count}
             </button>
           ))}
         </div>
       )}
-      {lastGroup && <PlanTree groups={displayGroups} activeId={activeGroupId} onNavigate={navigateToGroup} />}
-      <div id="review-findings" ref={listRef} aria-live="polite" className={`min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] mobile:pb-3 ${auditExpanded ? 'pb-[200px]' : 'pb-[44px]'}`}>
-        {safety && <SafetyBanner report={safety} onLocateRange={onLocateSafetyRange} />}
+      <div id="review-findings" ref={listRef} aria-live="polite" className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 [&>:first-child]:mt-2 [scrollbar-gutter:stable] mobile:[scrollbar-gutter:auto]">
+        {safety && <SafetyBanner report={safety} coverage={coverage} onLocateRange={onLocateSafetyRange} />}
         {(complete || onExport || onStartCoach) && (
           <DecisionCard
-            risks={risks}
+            features={features}
+            decision={decision}
             onExport={onExport}
             onStartCoach={onStartCoach}
             onLocate={onLocate}
-            onNegotiate={onNegotiate ?? ((risk) => showRisk(risk, 'audit'))}
-            onShowAll={() => {
-              setHighOnly(false);
-              requestAnimationFrame(() => {
-                listRef.current?.querySelector('section[data-dim-id]')?.scrollIntoView({ block: 'start' });
-              });
-            }}
-            onShowHigh={() => {
-              setHighOnly(true);
-              listRef.current?.scrollTo({ top: 0 });
-            }}
           />
         )}
-        {highOnly && !lastGroup && (
-          <p role="status" className="px-4 py-3 text-body text-risk-info">本次审查没有高危结论。</p>
+        {(risks.length > 0 || complete) && (
+          <div className="mx-3 border-t border-border pt-3">
+            <ModuleHeader title="风险明细" tone="neutral" description="按等级和原文位置排列" />
+          </div>
+        )}
+        {lastGroup && <PlanTree groups={displayGroups} activeId={activeGroupId} onNavigate={navigateToGroup} mobile={mobileLayout} />}
+        {!lastGroup && (filter === 'high' || (filter === 'focus' && isPhoto && decision.pendingHigh > 0)) && (
+          <p role="status" className="px-4 py-3 text-body text-risk-info">
+            {decision.pendingHigh ? `有 ${decision.pendingHigh} 条高危线索待核验，请切换到「全部」核对原文。` : '本次审查没有高危结论。'}
+          </p>
         )}
         {displayGroups.map((group, index) => {
           const isLast = group === lastGroup;

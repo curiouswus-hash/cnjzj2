@@ -47,19 +47,29 @@ const rules: (Rebuttal & { pattern: RegExp; tool?: string })[] = [
 
 function getBasis({ tools, statute }: RiskItem, preferred?: string) {
   const tool = tools?.find(({ name, summary }) => name === preferred && summary) ?? tools?.[0];
-  if (tool?.summary) return { basis: (tool.result?.referenceOnly === true ? '仅参照：' : '') + tool.summary };
+  if (tool?.summary) {
+    const summary = tool.summary.replace(/^【仅参照】\s*/u, '');
+    return { basis: (tool.result?.referenceOnly === true ? '仅参照：' : '') + summary };
+  }
   return statute ? { basis: `${statute.code} ${statute.article}` } : {};
+}
+
+function shortAsk(advice: string) {
+  const text = advice.trim();
+  if (/^(待协商。|需要双方确认)/u.test(text)) return '请把这条改成双方对等的写法';
+  const fallback = '请把这条的触发条件和后果写清楚';
+  if (/^(该条建议未通过试改复核|修改建议待核对)/u.test(text)) return fallback;
+  const [first = ''] = text.split(/[。！？!?\n]/u, 1);
+  return Array.from(first).slice(0, 60).join('').replace(/[\s，、。！？：；,.!?:;…]+$/u, '') || fallback;
 }
 
 export function buildRebuttals(risk: RiskItem): Rebuttal[] {
   const text = [risk.title, risk.issue, risk.advice].join(' ');
   const match = rules.find(({ pattern }) => pattern.test(text));
-  const chars = Array.from(risk.advice);
-  const advice = chars.length > 60 ? chars.slice(0, 60).join('') + '…' : risk.advice;
   const basis = getBasis(risk);
   const template = {
     objection: '这是公司/房东的统一模板，改不了。',
-    response: `模板不是不能协商。我只改这一条，其他条款不变：${advice}`,
+    response: `模板不是不能协商。我只改这一条：${shortAsk(risk.advice)}。其他条款不变。`,
     ...basis,
   };
   const common = {
@@ -92,6 +102,11 @@ export function buildSigningChecklist(contractType: ContractType | undefined): {
   const common = commonChecks.map((text, i) => ({ id: `common-${i + 1}`, text }));
   if (!contractType) return common;
   return common.concat(extraChecks[contractType].map((text, i) => ({ id: `${contractType}-${i + 1}`, text })));
+}
+
+export function formatCoachFinishMessage(checked: number, total: number): string {
+  const remaining = total - checked;
+  return `已完成签前 3 分钟核对（已核对 ${checked} / ${total} 项${remaining > 0 ? `，未核对 ${remaining} 项` : ''}）`;
 }
 
 export function formatCountdown(seconds: number): string {

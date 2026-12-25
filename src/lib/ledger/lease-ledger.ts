@@ -56,6 +56,10 @@ export type LeaseInputs = {
 };
 
 const dayMs = 86_400_000;
+function matchPattern(text: string, pattern: string) {
+  try { return text.match(new RegExp(pattern)); } catch { return null; }
+}
+
 function iso(date: Date) {
   return Number.isFinite(date.getTime()) && date.getUTCFullYear() >= 1 && date.getUTCFullYear() <= 9999
     ? date.toISOString().slice(0, 10) : null;
@@ -168,12 +172,12 @@ export function extractLeaseLedger(fullText = ''): LeaseLedger {
     if (monthlyRent.value != null) depositAmount.value = roundMoney(monthlyRent.value * rentMultiple(ratio));
   }
   const depositMonthsCap = quantity('(?:不超过|不得超过|至多为)月租金(?:总额)?的?', '倍');
-  const duration = text.match(new RegExp('(?:租赁(?:合同)?期限|(?<!免|续)租期)(?:为|共|：|:)?(?!\\d{4}年)' + numeric + '(年|个?月)(?!以上|以下|以内)'));
+  const duration = matchPattern(text, '(?:租赁(?:合同)?期限|(?<!免|续)租期)(?:为|共|：|:)?(?!\\d{4}年)' + numeric + '(年|个?月)(?!以上|以下|以内)');
   const months = duration ? numberOf(duration[1]!) * (duration[2] === '年' ? 12 : 1) : 0;
   const termMonths = field(duration, Number.isSafeInteger(months) && months > 0 ? months : null);
   const dateRange = datePattern + '(?:起)?(?:至|到|—|~|～)' + datePattern;
-  const dates = text.match(new RegExp('(?:租赁(?:合同)?期限|(?<!免|续)租期)(?:为|：|:)?自?' + dateRange))
-    ?? text.match(new RegExp('(?<!免租期|续租期|申请期)自' + dateRange));
+  const dates = matchPattern(text, '(?:租赁(?:合同)?期限|(?<!免|续)租期)(?:为|：|:)?自?' + dateRange)
+    ?? matchPattern(text, '(?<!免租期|续租期|申请期)自' + dateRange);
   const blankDates = text.match(/(?:租赁(?:合同)?期限|租期)(?:为|：|:)?自?_*年_*月_*日至_*年_*月_*日/);
   const start = dates ?? text.match(new RegExp('(?:起租日|租赁开始日期)(?:为|：|:)?' + datePattern)) ?? blankDates;
   const end = dates ?? text.match(new RegExp('(?:到期日|租赁结束日期)(?:为|：|:)?' + datePattern)) ?? blankDates;
@@ -200,12 +204,25 @@ export function extractLeaseLedger(fullText = ''): LeaseLedger {
   const free = text.match(freePeriod);
   const freeRentDays = field(free, free ? freeDays(free, startDate.value) : null);
   if (free && freeRentDays.value == null) freeRentDays.note = '按自然月计算，需补充起租日';
+  // 只把与日费率直接相连的缴租条件纳入引文，避免跨过并列的押金或其他费用。
+  const overdueRent = /(?:逾期|迟延)(?:支付|缴纳)租金(?:数额)?的?[,，]?(?:应当|应)?/;
+  const lateRatePerTenThousand = quantity(
+    '(?:' + overdueRent.source + '|逾期(?:租金)?|月租金的?)?(?:按(?:照)?日租金的|(?:每日|每天|按日|按照日|按天)按?)万分之',
+    '(?:的标准(?:向甲方缴纳违约金|承担违约责任))?', false,
+  );
+  if (lateRatePerTenThousand.ref) {
+    const rateText = buildCompactMap(lateRatePerTenThousand.ref.quote).compact;
+    const rentBase = overdueRent.test(rateText) || /^(?:逾期租金|月租金|逾期(?:每日|每天|按日))/u.test(rateText);
+    if (/日租金的/u.test(rateText) || !rentBase) {
+      lateRatePerTenThousand.note = '计费基数需确认';
+    }
+  }
   const repair = text.match(/(?:甲乙双方|甲方|乙方|出租人|承租人)[^。；]{0,45}?(?:维修责任划分表|负责维修|负责[^。；]{0,15}维修|承担[^。；]{0,15}维修责任)[^。；]{0,46}[。；]?/);
   return {
     monthlyRent, depositAmount, depositMonthsCap, termMonths, startDate, endDate, paymentCycle, paymentDay,
     firstPayment, freeRentDays,
     increasePercent: quantity('(?:每年|每满一年|每满12个月)(?:租金)?(?:递增|上涨|增加)', '[%％]', false),
-    lateRatePerTenThousand: quantity('(?:迟延缴纳租金数额|逾期(?:租金)?)?(?:每日|每天|按日)(?:按)?万分之', '(?:的标准向甲方缴纳违约金)?', false),
+    lateRatePerTenThousand,
     depositReturnWorkdays: quantity('(?:办理完(?:成)?退房手续|退房|退租|租赁期满|合同解除)(?:之日)?(?:后|起)?', '个?工作日(?:以)?内[^。；]{0,80}?(?:退还|返还)(?:押金|保证金|给乙方)?'),
     checkoutDays: quantity('(?:自)?(?:本)?合同解除(?:之日起|后|之日后)', '(?:日|天)(?:以)?内办理(?:完成|完)?退房手续'),
     noticeDays: quantity('提前', '(?:日|天)(?:以)?(?:书面(?:形式)?)?通知'),
@@ -231,7 +248,9 @@ export function buildLeasePlan(ledger: LeaseLedger, inputs: LeaseInputs = {}): L
   function input(key: 'monthlyRent' | 'deposit' | 'termMonths', label: string) {
     if (!(key in inputs)) return null;
     const n = inputs[key];
-    if (n == null || !Number.isSafeInteger(Math.round(n * 100)) || n < 0 || (key === 'termMonths' && (!Number.isSafeInteger(n) || n < 1))) {
+    const cents = (n ?? 0) * 100;
+    if (n == null || !Number.isSafeInteger(Math.round(cents)) || Math.abs(cents - Math.round(cents)) > 1e-6
+      || n < 0 || (key === 'termMonths' && (!Number.isSafeInteger(n) || n < 1))) {
       warnings.push(label + '输入无效或为空，已忽略。');
       return null;
     }
@@ -265,7 +284,7 @@ export function buildLeasePlan(ledger: LeaseLedger, inputs: LeaseInputs = {}): L
     deposit = roundMoney(monthlyRent * cap);
     warnings.push('押金未填写，按合同上限试算，实际金额待确认。');
   }
-  if (deposit != null && monthlyRent != null && cap != null && deposit > roundMoney(monthlyRent * cap)) {
+  if (deposit != null && monthlyRent != null && monthlyRent > 0 && cap != null && deposit > roundMoney(monthlyRent * cap)) {
     warnings.push('押金超过合同写明的上限，请核对。');
   }
 
@@ -289,11 +308,12 @@ export function buildLeasePlan(ledger: LeaseLedger, inputs: LeaseInputs = {}): L
   const free = ledger.freeRentDays.ref?.quote.replace(/\s/g, '').match(freePeriod);
   const freeRentDays = free ? freeDays(free, startDate) : ledger.freeRentDays.value;
   if (freeRentDays || free) warnings.push('名义租金未扣减免租期。');
-  const rate = ledger.lateRatePerTenThousand.value;
+  const { value: rate, note: rateNote } = ledger.lateRatePerTenThousand;
   let late = null;
   if (rate != null) {
     try {
-      late = calcLateRentPenalty({ rent: monthlyRent, dailyRatePerTenThousand: rate, days: 30, contractType: 'lease' });
+      if (rateNote) warnings.push(rateNote + '，未按月租金试算逾期费用。');
+      late = calcLateRentPenalty({ rent: rateNote ? null : monthlyRent, dailyRatePerTenThousand: rate, days: 30, contractType: 'lease' });
     } catch (error) {
       if (!(error instanceof ToolInputError)) throw error;
       warnings.push('逾期费用超出测算范围，请核对租金和费率。');

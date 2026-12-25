@@ -5,6 +5,7 @@ import { chat, chatStream, chatWithTools, LLMError, type ChatMessage } from '@/l
 import type { ReviewAuditEvent, StreamEvent } from '@/lib/llm/ndjson';
 import { normalizeRiskDraft, parseRiskResult, RiskDraftSchema, type RiskDraft } from '@/lib/llm/schema';
 import { buildCompactMap, locateCompactQuote } from '@/lib/pdf/quote-match';
+import { fitStatute } from '@/lib/rag/statute-fit';
 import { findStatuteById, presearchStatutes } from '@/lib/rag/statutes';
 import { pickDimensionStatutes } from './dimension-statutes';
 import { isAllowedVerificationText, verifyFindingEvidence, type FindingVerdict } from './evidence-verifier';
@@ -14,13 +15,14 @@ import { findRequiredClauses, findUnreviewedKeywords, resolveRequiredKeyword } f
 import { splitReviewBatches } from './review-batches';
 import { compareRiskOrder, compareRiskPriority, summarizeRisks } from './risk-summary';
 import { reviewLocalConsistency, streamContractSelfCheck } from './selfcheck';
+import { findSupplementRisks } from './supplement-checks';
 import { parseStatuteSearchArgs, runTool, tools } from './tools';
 import { runToolTriggers } from '@/lib/tools/triggers';
-import { discoverReviewFindings, expandReviewFindings, type DiscoveredFinding } from './two-stage-review';
+import { discoverReviewFindings, expandReviewFindings, isProbationFinding, type DiscoveredFinding } from './two-stage-review';
 import { buildDiscoveryQuoteSource } from './two-stage-quote';
 
 type ReviewDimension = Pick<Dimension, 'name' | 'reason'> & Partial<Pick<Dimension, 'id'>>;
-type ReviewInput = { fullText: string; contractType: ContractType; dimension: ReviewDimension; requiredKeyword?: string };
+type ReviewInput = { fullText: string; contractType: ContractType; dimension: ReviewDimension; requiredKeyword?: string; source?: 'pdf' | 'image' };
 type ReviewedDraft = RiskDraft & Pick<RiskItem, 'confidence'> & { quoteRange: NonNullable<RiskItem['quoteRange']> };
 
 const FORM_STATUS = /未(?:完整)?填(?:写|报|列)?|填(?:写|报|列)(?:不完整|不全|不齐)|漏填|空白栏|栏(?:位|目)?留空|(?:签章|签字|签名|盖章)(?:不齐|不全|缺失|空缺)|(?:未见|缺少)(?:签章|签字|签名|盖章)|未(?:签章|签字|签名|盖章)/u;
@@ -337,9 +339,11 @@ function firstRiskObject(text: string): string | undefined {
 async function* reviewAttempt(params: ReviewInput, streamFallback: boolean): AsyncIterable<FindingEvent | ReviewedEvent | ReviewProgressEvent> {
   const review = prepareReview(params);
   const { statutes, validateEvidence, isReportable } = review;
-  const withStatute = (risk: ReviewedDraft) => ({
-    ...risk, statute: statutes.get(risk.statuteId ?? '') ?? null, retrieval: review.retrievalFor(risk.statuteId),
-  });
+  const withStatute = (risk: ReviewedDraft) => {
+    const statute = fitStatute(statutes.get(risk.statuteId ?? ''), `${risk.title} ${risk.issue} ${risk.quote}`, params.contractType);
+    const statuteId = statute ? risk.statuteId : null;
+    return normalizeRiskDraft({ ...risk, statute, statuteId, retrieval: review.retrievalFor(statuteId) });
+  };
   yield { type: 'statute-search', ...review.presearchTrace };
   const toolResult = yield* reviewWithTools(review, params.contractType);
   if (toolResult || !streamFallback) {
@@ -496,7 +500,7 @@ export async function* streamReviewDimension(
   params: ReviewInput, signal?: AbortSignal,
 ): AsyncIterable<FindingEvent | ReviewedEvent | ReviewProgressEvent> {
   if (params.dimension.id === selfCheckDimension.id) {
-    yield* streamContractSelfCheck(params.fullText, signal);
+    yield* streamContractSelfCheck(params.fullText, signal, params.source);
     return;
   }
   const result = yield* reviewDimension(params, true, signal);
@@ -520,13 +524,42 @@ function mergeDiscoveredFindings(groups: readonly DiscoveredFinding[][]) {
 
 type ContractReviewInput = {
   fullText: string;
+  source?: 'pdf' | 'image';
   contractType: ContractType;
   dimensions: Pick<Dimension, 'id' | 'name' | 'reason'>[];
   pageStarts?: number[];
 };
 
+// A shared long quote alone does not show that the model covered the same burden.
+const supplementTopics: Record<string, RegExp> = {
+  '试用期起薪低于转正工资 80%': /(?:试用|起薪).*(?:80%|偏低|低于转正|不足八成)/u,
+  '实习报酬明显偏低': /(?:报酬|工资).*(?:偏低|过低|低于|最低工资)/u,
+  '维修费用全部由乙方承担': /(?:全部|一切|所有).*维修|维修.*(?:均由乙方|全部|全由|一切|主体结构|管线)/u,
+  '租金递增或甲方可单方调租': /租金.*(?:递增|上涨|调价|单方调整)|调租|涨租|调整租金/u,
+  '水电燃气加价计收': /(?:水费|电费|水电|燃气).*(?:单价|加价|计收|账单)/u,
+  '不得查看原始账单': /(?:不得|拒绝|限制|不能|无法).*账单/u,
+  '禁止做饭/养宠并扣押金': /(?:做饭|养宠|饲养|宠物).*(?:扣|罚款)/u,
+  '一次性支付全年租金': /(?:一次性|预付|年付).*租金|全年租金/u,
+};
+
+function supplementReview(fullText: string, contractType: ContractType, risks: readonly (RiskDraft & Pick<RiskItem, 'quoteRange'>)[],
+  onProgress?: (event: ReviewProgressEvent) => void) {
+  const matches = findSupplementRisks(fullText, contractType);
+  const labels = matches.map(({ title }) => title).join('、');
+  onProgress?.({ type: 'review-audit', message: `补充条款检查：命中 ${matches.length} 项（${labels || '无'}）` });
+  return matches.filter((match) => !risks.some((risk) => {
+    if (!risk.quoteRange) return false;
+    const { start, end } = match.quoteRange;
+    const overlap = Math.min(end, risk.quoteRange.end) - Math.max(start, risk.quoteRange.start);
+    if (overlap <= 0.6 * Math.min(end - start, risk.quoteRange.end - risk.quoteRange.start)) return false;
+    const topic = (risk.title + risk.issue).normalize('NFKC').replace(/\s+/gu, '');
+    if (match.title === '水电燃气加价计收' && match.issue.includes('不得查看') && !topic.includes('账单')) return false;
+    return risk.title === match.title || supplementTopics[match.title]?.test(topic);
+  }));
+}
+
 export async function reviewContractByDimension(
-  { fullText, contractType, dimensions }: ContractReviewInput,
+  { fullText, contractType, dimensions, source }: ContractReviewInput,
   onProgress?: (event: ReviewProgressEvent) => void,
   signal?: AbortSignal,
 ) {
@@ -552,18 +585,19 @@ export async function reviewContractByDimension(
 
   await Promise.all([reviewPendingDimensions(), reviewPendingDimensions()]);
   signal?.throwIfAborted();
+  const supplements = supplementReview(fullText, contractType, risks, onProgress);
   return {
-    risks: summarizeRisks([...risks, ...reviewLocalConsistency(fullText)].sort(compareRiskOrder)),
+    risks: summarizeRisks([...risks, ...reviewLocalConsistency(fullText, undefined, source), ...supplements].sort(compareRiskOrder)),
     checkedDimensions: [...dimensions, otherReviewDimension, selfCheckDimension]
       .map(({ id }) => ({ dimensionId: id, ...(outcomes.get(id) ?? { checkedKeywords: [] }) })),
   };
 }
 
 export async function reviewContract(params: ContractReviewInput, onProgress?: (event: ReviewProgressEvent) => void, signal?: AbortSignal) {
-  const { fullText, contractType, dimensions, pageStarts } = params;
+  const { fullText, contractType, dimensions, pageStarts, source } = params;
   signal?.throwIfAborted();
   const batches = splitReviewBatches(fullText, pageStarts);
-  const source = buildDiscoveryQuoteSource(fullText);
+  const quoteSource = buildDiscoveryQuoteSource(fullText);
   onProgress?.({ type: 'review-audit', message: `开始自由发现，分 ${batches.length} 批查找有原文依据的问题` });
   let incomplete = false;
   function warn(message: string) {
@@ -574,7 +608,7 @@ export async function reviewContract(params: ContractReviewInput, onProgress?: (
   let firstError: unknown;
   const groups = await mapLimit(batches, 3, async ({ text, offset }, index) => {
     try {
-      return await discoverReviewFindings(text, contractType, source, { start: offset, end: offset + text.length }, signal);
+      return await discoverReviewFindings(text, contractType, quoteSource, { start: offset, end: offset + text.length }, signal);
     } catch (error) {
       signal?.throwIfAborted();
       if (failedBatches === 0) firstError = error;
@@ -594,14 +628,19 @@ export async function reviewContract(params: ContractReviewInput, onProgress?: (
   });
   onProgress?.({ type: 'review-audit', message: '归类与试改完成，开始条款自检' });
   const selfCheckRisks = [];
-  for await (const event of streamContractSelfCheck(fullText, signal)) {
+  for await (const event of streamContractSelfCheck(fullText, signal, source)) {
     if (event.type === 'risk') selfCheckRisks.push(event.data);
     if (event.type === 'review-audit') onProgress?.(event);
   }
   signal?.throwIfAborted();
-  // 不同问题可能共用一段引文和同一个待核对占位标题。
-  const allRisks = summarizeRisks([...risks, ...selfCheckRisks].sort(compareRiskOrder),
-    (risk) => risk.title === '合同约定待核对' ? risk.issue : risk.title);
+  const supplements = supplementReview(fullText, contractType, risks, onProgress);
+  // 待核对项仍按完整问题去重，避免展示标题截短或共同核验说明导致误合并。
+  const allRisks = summarizeRisks([...risks, ...selfCheckRisks, ...supplements].sort(compareRiskOrder),
+    (risk) => {
+      const status = 'verification' in risk && risk.verification?.status;
+      const pendingTitle = (status === 'pending' || status === 'unsupported') && !isProbationFinding(contractType, risk.quote, risk.issue);
+      return risk.title === '合同约定待核对' || pendingTitle ? risk.issue : risk.title;
+    });
   onProgress?.({ type: 'review-audit', message: `审查完成，共 ${allRisks.length} 条结论（已合并重复）` });
   return {
     risks: allRisks,

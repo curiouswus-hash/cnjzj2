@@ -3,10 +3,14 @@
 @tailwind utilities;
 
 @layer base {
+  :focus-visible {
+    outline-color: theme(colors.primary);
+  }
+
   @screen mobile {
-    :is(button, a[href]) {
+    :is(button, a[href]):not([data-compact]) {
       min-width: 44px;
-      min-height: 44px;
+      min-height: 44px !important;
     }
   }
 }
@@ -34,7 +38,7 @@
 
 .textLayer ::selection {
   color: transparent;
-  background: rgba(83, 74, 183, 0.28);
+  background: rgba(30, 91, 107, 0.25);
 }
 
 .textLayer br::selection {
@@ -60,4 +64,16 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .risk-enter { animation: risk-enter 450ms ease-out; }
+}
+
+@media (max-width: 900px) {
+  .review-readable { font-size: 15px; line-height: 1.65; }
+  .review-readable :where(.text-auxiliary:not([class*="mobile:text-["])) { font-size: 13px; line-height: 1.6; }
+  .review-readable :where(.text-body) { font-size: 15px; line-height: 1.65; }
+  .review-readable :where(.text-heading-sm) { font-size: 17px; line-height: 1.5; }
+  .review-readable :where(.text-heading-md) { font-size: 19px; line-height: 1.45; }
+  .review-readable :where(article[data-risk-level]) { font-size: 15px; line-height: 1.65; }
+  .review-readable :where(article[data-risk-level] h4) { font-size: 17px; line-height: 1.45; }
+  .review-readable :where(article[data-risk-level] blockquote) { font-size: 16px; line-height: 1.7; }
+  .review-readable :where(article[data-risk-level] dl) { font-size: 15px; line-height: 1.65; }
 }

@@ -68,7 +68,8 @@ test('rejects generic wording, examples and blanks without a decision item', () 
   for (const replacement of ['建议明确责任和费用。', '例如：乙方承担费用。', '甲方承担____。']) {
     const checked = prepareReviewEdit(fullText, edit('replace', ownerRepair, replacement));
     assert.equal(checked.status, 'invalid');
-    assert.match(checked.advice, /待核对/u);
+    assert.match(checked.advice, /^该条建议未通过试改复核.*写回合同。$/u);
+    assert.ok(!checked.advice.includes(checked.reason));
   }
 });
 

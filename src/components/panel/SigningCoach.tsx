@@ -1,18 +1,20 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import { copyText } from '@/lib/clipboard';
 import { buildRebuttals, buildSigningChecklist, formatCountdown } from '@/lib/coach/rebuttals';
-import { getDecisionSummary, getFixesTitle, type DecisionSummary } from '@/lib/review-summary';
+import { getDecisionSummary, getFixesTitle, type DecisionSummary, type ReviewCoverage } from '@/lib/review-summary';
 import type { ContractType, RiskItem } from '@/lib/types';
 
 type Props = {
+  coverage?: ReviewCoverage;
   open: boolean;
   risks: RiskItem[];
   contractType: ContractType | undefined;
   fileName: string;
   onClose: () => void;
   onLocate: (risk: RiskItem) => void;
-  onFinish?: () => void;
+  onFinish?: (progress: { checked: number; total: number }) => void;
 };
 
 const steps = [
@@ -27,7 +29,7 @@ const levels = {
   info: { name: '说明', color: 'bg-risk-info-bg text-risk-info' },
 };
 const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
-const button = `min-h-11 shrink-0 rounded-control px-3 font-semibold disabled:opacity-50 ${focus}`;
+const button = `h-9 px-3 text-[13px] leading-none shrink-0 rounded-control font-semibold disabled:opacity-50 ${focus}`;
 const secondary = `${button} text-primary enabled:hover:bg-primary-light`;
 const heading = 'text-heading-sm font-semibold text-primary-dark';
 const toolbar = 'flex flex-wrap items-center justify-between gap-x-2';
@@ -43,15 +45,15 @@ function Countdown() {
   }, [active]);
 
   return (
-    <div className="flex flex-wrap items-center gap-1 mobile:w-full">
+    <div className="flex flex-wrap items-center gap-1.5 mobile:w-full">
       <span role="timer" aria-live="off" aria-label="剩余时间" className="mr-2 text-[24px] font-semibold tabular-nums text-primary-dark">
         {formatCountdown(seconds)}
       </span>
-      <button type="button" className={`${secondary} min-w-20 border border-border mobile:ml-auto`}
+      <button data-compact type="button" className={`${secondary} min-w-20 border border-border mobile:ml-auto`}
         disabled={!seconds} onClick={() => setRunning(!running)}>
         {active ? '暂停' : seconds < 180 ? '继续' : '开始计时'}
       </button>
-      <button type="button" className={secondary} onClick={() => { setRunning(false); setSeconds(180); }}>重置</button>
+      <button data-compact type="button" className={secondary} onClick={() => { setRunning(false); setSeconds(180); }}>重置</button>
       {!seconds && <p role="status" className="w-full text-auxiliary text-risk-medium">时间到，可按步骤继续核对</p>}
     </div>
   );
@@ -66,16 +68,11 @@ function CopyButton({ label, text }: { label: string; text: string }) {
   }, [feedback]);
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setFeedback('已复制');
-    } catch {
-      setFeedback('请手动复制');
-    }
+    setFeedback(await copyText(text) ? '已复制' : '请手动复制');
   }
 
   return (
-    <button type="button" className={`${secondary} text-[13px]`} aria-live="polite" disabled={!text} onClick={copy}>
+    <button data-compact type="button" className={secondary} aria-live="polite" disabled={!text} onClick={copy}>
       {feedback || label}
     </button>
   );
@@ -86,14 +83,14 @@ function numbered(lines: string[]) {
 }
 
 function Conclusion({ decision, onLocate }: { decision: DecisionSummary; onLocate: Props['onLocate'] }) {
-  const { high, medium, info, level, label, summary, topFixes } = decision;
+  const { high, pendingHigh, medium, info, level, label, summary, topFixes } = decision;
   const tone = level === 'revise' ? levels.high.color : level === 'care' ? levels.medium.color : 'bg-success-bg text-success';
   return (
     <>
       <div className={`rounded-control p-4 ${tone}`}>
         <div className={toolbar}>
           <h3 className="text-heading-lg font-semibold">{label}</h3>
-          <span className="tabular-nums">{high} 高危 / {medium} 提示 / {info} 说明</span>
+          <span className="tabular-nums">{high} 高危{pendingHigh > 0 && ` / ${pendingHigh} 高危线索待核验`} / {medium} 提示 / {info} 说明</span>
         </div>
         <p className="mt-1 text-black">{summary}</p>
       </div>
@@ -112,14 +109,15 @@ function Conclusion({ decision, onLocate }: { decision: DecisionSummary; onLocat
                   </h4>
                   <p className="mt-1 text-risk-info">{risk.issue.split(/[。！？!?]/, 1)[0]}</p>
                 </div>
-                <button type="button" className={`${secondary} border border-border`} onClick={() => onLocate(risk)}
+                <button data-compact type="button" className={`${secondary} border border-border`} onClick={() => onLocate(risk)}
                   disabled={!risk.quoteRange && risk.approxPage === undefined}>看原文</button>
               </li>
             ))}
           </ol>
         </>
       ) : (
-        <p className="mt-4 text-risk-info">{!medium && '暂无明显风险，'}继续核对下面的问题与清单</p>
+        <p className="mt-4 text-risk-info">{pendingHigh ? '请先在「全部」中查看待核验的高危线索。'
+          : level === 'low' ? '暂无明显风险，继续核对下面的问题与清单' : '请补全材料后重新审查。'}</p>
       )}
     </>
   );
@@ -166,7 +164,7 @@ function Questions({ questions, topFixes }: DecisionSummary) {
           </div>
           {topFixes.map((risk, i) => (
             <details key={risk.id} open={i === 0} className="rounded-control border border-border">
-              <summary className={`min-h-11 cursor-pointer rounded-control bg-primary-light px-3 py-3 font-semibold text-primary-dark ${focus}`}>
+              <summary className={`min-h-9 cursor-pointer rounded-control bg-primary-light px-3 py-2 font-semibold text-primary-dark ${focus}`}>
                 {risk.title}
               </summary>
               <ul className="divide-y divide-border px-4">
@@ -189,14 +187,15 @@ function Questions({ questions, topFixes }: DecisionSummary) {
   );
 }
 
-export default function SigningCoach({ open, risks, contractType, fileName, onClose, onLocate, onFinish }: Props) {
+export default function SigningCoach({ open, risks, coverage, contractType, fileName, onClose, onLocate, onFinish }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [step, setStep] = useState(0);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
-  const decision = getDecisionSummary(risks);
+  const decision = getDecisionSummary(risks, coverage, contractType);
   const checklist = buildSigningChecklist(contractType);
   const pending = checklist.filter(({ id }) => !checked[id]);
+  const checkedCount = checklist.length - pending.length;
 
   useEffect(() => {
     const element = dialog.current;
@@ -218,28 +217,28 @@ export default function SigningCoach({ open, risks, contractType, fileName, onCl
   if (!open || !currentStep) return null;
   return (
     <dialog ref={dialog} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close(); }}
-      className="m-auto h-[46rem] max-h-[90dvh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto rounded-surface bg-surface text-body shadow-xl backdrop:bg-black/35 open:flex open:flex-col mobile:m-0 mobile:h-dvh mobile:max-h-none mobile:w-full mobile:max-w-none mobile:rounded-[0px]">
-      <header className="shrink-0 border-b border-border px-6 pt-4 mobile:px-4 mobile:pt-[max(0.5rem,env(safe-area-inset-top))]">
+      className="m-auto h-[46rem] max-h-[90dvh] w-[calc(100%-2rem)] max-w-3xl overflow-hidden rounded-surface bg-surface text-body shadow-xl backdrop:bg-black/35 open:flex open:flex-col mobile:m-0 mobile:h-dvh mobile:max-h-none mobile:w-full mobile:max-w-none mobile:rounded-[0px]">
+      <header className="shrink-0 border-b border-border px-5 pt-3.5 mobile:px-4 mobile:pt-[max(1rem,env(safe-area-inset-top))]">
         <div className="flex items-center gap-4 mobile:flex-wrap mobile:gap-2">
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="text-heading-lg font-semibold text-primary-dark">签前 3 分钟</h2>
             <p className="truncate text-auxiliary text-risk-info" title={fileName}>{fileName}</p>
           </div>
-          <button type="button" className={`${button} order-last text-risk-info hover:bg-page mobile:order-none`} onClick={close}>
-            退出陪签
+          <button data-compact type="button" className={`${focus} order-last grid size-9 place-items-center rounded-control text-xl leading-none text-risk-info hover:bg-page mobile:order-none`} onClick={close}>
+            <span aria-hidden="true">×</span><span className="sr-only">退出陪签</span>
           </button>
           <Countdown />
         </div>
         <nav aria-label="陪签步骤" className="mt-4 grid grid-cols-4 gap-1 mobile:mt-2">
           {steps.map(({ name }, i) => (
-            <button key={name} type="button" aria-current={step === i ? 'step' : undefined} onClick={() => setStep(i)}
-              className={`min-h-11 rounded-t-control border-b-2 border-transparent font-semibold text-risk-info hover:bg-page aria-[current=step]:border-primary aria-[current=step]:bg-primary-light aria-[current=step]:text-primary-dark mobile:text-[13px] ${focus}`}>
+            <button data-compact key={name} type="button" aria-current={step === i ? 'step' : undefined} onClick={() => setStep(i)}
+              className={`h-9 px-3 text-[13px] leading-none rounded-t-control border-b-2 border-transparent font-semibold text-risk-info hover:bg-page aria-[current=step]:border-primary aria-[current=step]:bg-primary-light aria-[current=step]:text-primary-dark mobile:px-1 ${focus}`}>
               {name}
             </button>
           ))}
         </nav>
       </header>
-      <div key={step} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-4 [overflow-wrap:anywhere] mobile:px-4 mobile:py-2">
+      <div key={step} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-3.5 [overflow-wrap:anywhere] mobile:p-4">
         <p role="status" className="mb-3 flex justify-between text-[13px] tabular-nums text-risk-info mobile:mb-1">
           <span>第 {step + 1} / 4 步<span className="sr-only">{currentStep.name}</span></span>
           <span>建议时间 {currentStep.time}</span>
@@ -250,11 +249,11 @@ export default function SigningCoach({ open, risks, contractType, fileName, onCl
         {step === 3 && (
           <>
             <div className={toolbar}>
-              <h3 role="status" className={heading}>已核对 {checklist.length - pending.length} / {checklist.length}</h3>
+              <h3 role="status" className={heading}>已核对 {checkedCount} / {checklist.length}</h3>
               <CopyButton label="复制未核对项" text={pending.map(({ text }) => text).join('\n')} />
             </div>
             <progress aria-label="核对进度" className="mb-2 block h-1.5 w-full accent-primary"
-              max={checklist.length} value={checklist.length - pending.length} />
+              max={checklist.length} value={checkedCount} />
             <ul className="divide-y divide-border">
               {checklist.map(({ id, text }) => (
                 <li key={id}>
@@ -269,14 +268,17 @@ export default function SigningCoach({ open, risks, contractType, fileName, onCl
           </>
         )}
       </div>
-      <footer className="flex shrink-0 items-center gap-3 border-t border-border px-6 py-3 mobile:flex-wrap mobile:gap-2 mobile:px-4 mobile:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <p className="mr-auto text-auxiliary text-risk-info mobile:w-full">建议仅供参考，不构成法律意见</p>
-        <button type="button" className={`${secondary} min-w-24 border border-border mobile:flex-1`}
+      <footer className="flex shrink-0 items-center gap-3 border-t border-border px-5 py-3.5 mobile:flex-wrap mobile:gap-2 mobile:p-4 mobile:pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <p className="mr-auto text-auxiliary text-risk-info mobile:w-full">仅供参考</p>
+        <button data-compact type="button" className={`${secondary} min-w-24 border border-border mobile:flex-1`}
           disabled={step === 0} onClick={() => setStep(step - 1)}>上一步</button>
-        <button type="button" className={`${button} min-w-32 bg-primary text-surface hover:bg-primary-dark mobile:flex-[2]`}
+        <button data-compact type="button" className={`${button} min-w-32 bg-primary text-surface hover:bg-primary-dark mobile:flex-[2]`}
           onClick={() => {
             if (step < steps.length - 1) setStep(step + 1);
-            else { onFinish?.(); close(); }
+            else {
+              onFinish?.({ checked: checkedCount, total: checklist.length });
+              close();
+            }
           }}>
           {step === steps.length - 1 ? '完成签前核对' : '下一步'}
         </button>

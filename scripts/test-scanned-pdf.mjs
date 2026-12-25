@@ -18,15 +18,41 @@ const pages = [
     blocks: [{ text: '第二页的实习报酬条款。', x: 0.25, y: 0.6, w: 0.65, h: 0.2 }] },
 ];
 
-test('scans share the ten-page photo limit and use a safe, bounded name', () => {
-  assert.equal(maxScannedPdfPages, 10);
-  assert.equal(maxScannedPdfPages, maxPhotoPages);
+test('scans have an independent eighty-page limit and use a safe, bounded name', () => {
+  assert.equal(maxScannedPdfPages, 80);
+  assert.equal(maxPhotoPages, 10);
+  assert.ok(maxScannedPdfPages > maxPhotoPages);
   const name = scanFileName('../../某某 合同.pdf');
   assert.match(name, /^扫描件-.*某某 合同$/);
   assert.doesNotMatch(name, /[\\/]/);
   assert.equal(scanFileName('  合同:测*试?"<>|\r\n.PDF  '), '扫描件-合同测试');
   assert.equal(scanFileName(' .pdf'), '扫描件-合同');
   assert.equal(scanFileName('文'.repeat(50) + '.pdf'), '扫描件-' + '文'.repeat(40));
+});
+
+test('eleven pages exceed the photo limit but fit in a scan', () => {
+  const eleven = Array(11).fill(pages[0]);
+  assert.throws(() => buildPhotoReview(eleven), /Invalid photo page count/);
+  const { docIndex } = buildScannedPdfReview(eleven, 11, '合同.pdf');
+  assert.equal(docIndex.pageCount, 11);
+  assert.equal(docIndex.truncated, false);
+});
+
+test('the scan cap counts both recognized and skipped pages', () => {
+  const eighty = Array(80).fill(pages[0]);
+  const { docIndex } = buildScannedPdfReview(eighty, 100, '合同.pdf');
+  assert.equal(docIndex.pageCount, 80);
+  assert.equal(docIndex.truncated, true);
+  assert.throws(() => buildScannedPdfReview(eighty, 100, '合同.pdf', [81]), ScannedPdfError);
+});
+
+test('skipped pages are recorded separately from truncation, including after restoration', () => {
+  const { file, docIndex } = buildScannedPdfReview(pages, 3, '测试合同.pdf', [3]);
+  assert.deepEqual(file.image.failedPages, [3]);
+  assert.equal(docIndex.pageCount, 2);
+  assert.equal(docIndex.truncated, false);
+  const stored = { ...file, pageCount: 2, totalPages: 3, textLength: docIndex.fullText.length };
+  assert.deepEqual(rebuildDocIndex(stored, docIndex.blocks), docIndex);
 });
 
 test('scanned pages retain their JPEGs, pixel coordinates, exact text offsets and source name', () => {
@@ -58,7 +84,51 @@ test('scanned pages retain their JPEGs, pixel coordinates, exact text offsets an
     }
   }
   const { charStart: start, charEnd: end } = docIndex.blocks[2];
-  assert.deepEqual(getPhotoLocation(file, docIndex.blocks, { start, end }), { approxPage: 2, approxPercent: 0.7 });
+  assert.deepEqual(getPhotoLocation(file, docIndex.blocks, { start, end }), {
+    approxPage: 2, approxSourcePage: 2, approxPercent: 0.7,
+    regions: [{ approxPage: 2, approxSourcePage: 2, top: 0.6, bottom: 0.8, percent: 0.7 }],
+  });
+});
+
+test('扫描件第 3 页失败后，已识别第 3 页指向原图第 4 页', () => {
+  const { file, docIndex } = buildScannedPdfReview([...pages, { ...pages[1], sourcePage: 4 }], 4, '测试.pdf', [3]);
+  assert.deepEqual(file.image.sourcePages, [1, 2, 4]);
+  const { page, charStart: start, charEnd: end } = docIndex.blocks.at(-1);
+  assert.equal(page, 3);
+  assert.deepEqual(getPhotoLocation(file, docIndex.blocks, { start, end }), {
+    approxPage: 3, approxSourcePage: 4, approxPercent: 0.7,
+    regions: [{ approxPage: 3, approxSourcePage: 4, top: 0.6, bottom: 0.8, percent: 0.7 }],
+  });
+});
+
+test('普通 PDF 写入本机后刷新恢复，保留总页数和截断状态', async (t) => {
+  const { storeReviewDocument, readReviewDocument } = await import('../src/lib/store/review-document.ts');
+  const documents = new Map();
+  const store = {
+    put(value, key) { documents.set(key, structuredClone(value)); return { result: key }; },
+    get(key) { return { result: documents.get(key) }; },
+  };
+  const db = {
+    close() {},
+    transaction() {
+      const tx = { objectStore: () => store };
+      queueMicrotask(() => tx.oncomplete());
+      return tx;
+    },
+  };
+  globalThis.window = { indexedDB: { open() {
+    const request = { result: db };
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  } } };
+  t.after(() => { delete globalThis.window; });
+  const file = { fileName: '普通.pdf', fileBuffer: new ArrayBuffer(8) };
+  for (const totalPages of [80, 85]) {
+    await storeReviewDocument('1-0001', file, { pageCount: 80, totalPages, fullText: '' });
+    const restored = rebuildDocIndex(await readReviewDocument('1-0001'), []);
+    assert.equal(restored.totalPages, totalPages);
+    assert.equal(restored.truncated, totalPages > 80);
+  }
 });
 
 test('draft restoration preserves scan coverage, including complete and truncated documents', () => {
@@ -84,4 +154,10 @@ test('empty scans fail explicitly and cancellation before loading requires no br
   assert.throws(() => buildScannedPdfReview(pages, 0, '空白.pdf'), /没有可识别的页面/);
   await assert.rejects(recognizeScannedPdf(new ArrayBuffer(0), '测试.pdf', { signal: AbortSignal.abort() }),
     { name: 'AbortError' });
+});
+
+test('扫描件只在有页面结构时按识别顺序保留签章元数据', () => {
+  const { file } = buildScannedPdfReview([pages[0], { ...pages[1], pageMeta: { kind: 'signature' } }], 2, '示例.pdf');
+  assert.deepEqual(file.image.pageMetas, [null, { kind: 'signature' }]);
+  assert.ok(!('pageMetas' in buildScannedPdfReview(pages, 2, '示例.pdf').file.image));
 });

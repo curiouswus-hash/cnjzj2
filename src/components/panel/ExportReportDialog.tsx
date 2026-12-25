@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import { copyText } from '@/lib/clipboard';
+import { loadPdfExporter } from '@/lib/report/pdf';
 import { buildEvidenceJson, buildReportHtml, buildReportMarkdown, reportFileName, type ReportInput } from '@/lib/report/export';
 
 type Props = {
@@ -15,8 +17,7 @@ const formats = {
 };
 type Extension = keyof typeof formats;
 
-function download(fileName: string, ext: Extension, content: string) {
-  const blob = new Blob([content], { type: `${formats[ext].mime};charset=utf-8` });
+function saveBlob(fileName: string, ext: Extension | 'pdf', blob: Blob) {
   const link = document.createElement('a');
   link.hidden = true;
   link.download = reportFileName(fileName, ext);
@@ -29,6 +30,10 @@ function download(fileName: string, ext: Extension, content: string) {
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+}
+
+function download(fileName: string, ext: Extension, content: string) {
+  saveBlob(fileName, ext, new Blob([content], { type: `${formats[ext].mime};charset=utf-8` }));
 }
 
 function printHtml(html: string, fallback: () => void) {
@@ -82,7 +87,8 @@ function printHtml(html: string, fallback: () => void) {
 }
 
 const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
-const button = `min-h-11 w-full rounded-control border px-4 py-2 font-semibold ${focus}`;
+const button = `h-9 px-3 text-[13px] leading-none w-full rounded-control border font-semibold disabled:opacity-60 ${focus}`;
+const pdfError = 'PDF 生成失败，请改用打印或下载 HTML';
 
 export default function ExportReportDialog({ getInput, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -90,26 +96,50 @@ export default function ExportReportDialog({ getInput, onClose }: Props) {
   const titleId = useId();
   const descriptionId = useId();
   const [message, setMessage] = useState('');
+  const [exportPdf, setExportPdf] = useState<Awaited<ReturnType<typeof loadPdfExporter>>>();
+  const [generating, setGenerating] = useState(false);
 
   useEffect(() => {
     const element = dialog.current;
     element?.showModal();
+    let active = true;
+    void loadPdfExporter().then(exporter => {
+      if (active) setExportPdf(() => exporter);
+    }).catch(() => { if (active) setMessage(pdfError); });
     return () => {
+      active = false;
       cleanupPrint.current?.();
       element?.close();
     };
   }, []);
 
   function close() {
+    if (generating) return;
     dialog.current?.close();
     onClose();
   }
 
-  function exportReport(action: Extension | 'print') {
+  async function copyMarkdown() {
+    setMessage('');
+    try {
+      const ok = await copyText(buildReportMarkdown(getInput()));
+      setMessage(ok ? '已复制 Markdown 报告' : '复制失败，请改用下载 Markdown。');
+    } catch {
+      setMessage('复制失败，请改用下载 Markdown。');
+    }
+  }
+
+  async function exportReport(action: Extension | 'print' | 'pdf') {
     setMessage('');
     cleanupPrint.current?.();
     try {
       const input = getInput();
+      if (action === 'pdf') {
+        if (!exportPdf) return;
+        setGenerating(true);
+        saveBlob(input.fileName, 'pdf', await exportPdf(input));
+        return;
+      }
       if (action !== 'print') {
         download(input.fileName, action, formats[action].build(input));
         return;
@@ -125,32 +155,40 @@ export default function ExportReportDialog({ getInput, onClose }: Props) {
       };
       cleanupPrint.current = printHtml(html, fallback);
     } catch {
-      setMessage('导出失败，请检查浏览器的下载权限后重试。');
+      setMessage(action === 'pdf' ? pdfError : '导出失败，请检查浏览器的下载权限后重试。');
+    } finally {
+      setGenerating(false);
     }
   }
 
   return (
     <dialog ref={dialog} aria-labelledby={titleId} aria-describedby={descriptionId}
       onCancel={(event) => { event.preventDefault(); close(); }}
-      className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-surface border border-border bg-surface px-5 pb-5 text-body shadow-xl backdrop:bg-black/35 mobile:px-4">
-      <header className="mb-3 flex items-center justify-between border-b border-border py-2">
+      className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-surface border border-border bg-surface px-5 py-3.5 text-body shadow-xl backdrop:bg-black/35 open:flex open:flex-col mobile:m-0 mobile:h-dvh mobile:max-h-none mobile:w-full mobile:max-w-none mobile:rounded-[0px] mobile:p-4 mobile:pb-[max(1rem,env(safe-area-inset-bottom))] mobile:pt-[max(1rem,env(safe-area-inset-top))]">
+      <header className="mb-3 flex shrink-0 items-center justify-between border-b border-border pb-2">
         <h2 id={titleId} className="text-heading-md font-semibold text-primary-dark">导出审查报告</h2>
-        <button type="button" onClick={close} aria-label="关闭导出弹窗"
-          className={`min-h-11 rounded-control px-2 font-semibold text-primary hover:bg-primary-light ${focus}`}>关闭</button>
+        <button data-compact type="button" onClick={close} disabled={generating} aria-label="关闭导出弹窗"
+          className={`grid size-9 place-items-center rounded-control text-xl leading-none text-primary hover:bg-primary-light ${focus}`}><span aria-hidden="true">×</span><span className="sr-only">关闭</span></button>
       </header>
-      <p id={descriptionId} className="leading-6 text-risk-info">报告包含审查结论和已有的安全体检结果，原文引句可能含个人信息。报告在本机生成和保存，不会发送给模型，请妥善保管。</p>
-      <div className="mt-4 flex flex-col gap-2.5">
-        <button type="button" className={`${button} border-primary bg-primary text-surface hover:bg-primary-dark`}
-          onClick={() => exportReport('print')}>打印 / 另存为 PDF</button>
-        {(['html', 'md', 'json'] as const).map((ext) => (
-          <button type="button" key={ext}
-            className={`${button} flex items-center justify-between gap-2 border-border bg-surface text-primary-dark hover:bg-primary-light`}
-            onClick={() => exportReport(ext)}>
-            {formats[ext].label}<span className="text-auxiliary font-medium text-risk-info">.{ext}</span>
-          </button>
-        ))}
+      <div className="min-h-0 overflow-y-auto overscroll-contain">
+        <p id={descriptionId} className="leading-6 text-risk-info">PDF 在本机生成，不上传模型；PDF 为版式快照，需要复制文字可用「复制 Markdown 报告」或下载 HTML/Markdown。报告含审查结论和已有的安全提醒，原文引句可能含个人信息，请妥善保管。</p>
+        <fieldset disabled={generating} className="mt-4 grid min-w-0 grid-cols-2 gap-2">
+          <button data-compact type="button" disabled={!exportPdf || generating} className={`${button} col-span-2 border-primary bg-primary text-surface hover:bg-primary-dark`}
+            onClick={() => exportReport('pdf')}>{generating ? '正在生成 PDF…' : '下载 PDF'}</button>
+          <button data-compact type="button" className={`${button} col-span-2 border-border text-primary-dark hover:bg-primary-light`}
+            onClick={copyMarkdown}>复制 Markdown 报告</button>
+          <button data-compact type="button" className={`${button} border-border text-primary-dark hover:bg-primary-light`}
+            onClick={() => exportReport('print')}>打印</button>
+          {(['html', 'md', 'json'] as const).map((ext) => (
+            <button data-compact type="button" key={ext}
+              className={`${button} flex items-center justify-between gap-1 border-border bg-surface text-primary-dark hover:bg-primary-light`}
+              onClick={() => exportReport(ext)}>
+              {formats[ext].label}<span aria-hidden="true" className="text-[11px] leading-none font-medium text-risk-info">.{ext}</span>
+            </button>
+          ))}
+        </fieldset>
+        {message && <p role="status" className="mt-3 text-auxiliary text-risk-medium">{message}</p>}
       </div>
-      {message && <p role="status" className="mt-3 text-auxiliary text-risk-medium">{message}</p>}
     </dialog>
   );
 }

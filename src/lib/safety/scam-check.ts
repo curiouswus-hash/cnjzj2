@@ -46,6 +46,9 @@ const feeAdvice = {
   suggestion: '建议先向学校就业部门核实收费依据和退还条件，保留收据和聊天记录，不要向个人账户转账。',
 } as const;
 
+const fake = /另签(?:劳动)?合同|另行签订(?:劳动)?合同|不写入本?合同|不体现在本?合同|口头约定|口头承诺|两份合同|阴阳合同/;
+const benefits = /工资|薪资|月薪|报酬|底薪|待遇|社保|津贴|奖金|福利/;
+
 const recruitmentRules: Rule[] = [
   {
     ...feeAdvice, severity: 'high',
@@ -100,7 +103,7 @@ const recruitmentRules: Rule[] = [
     title: '口头承诺或另签合同，建议全部写入书面合同',
     reason: '口头承诺或多份合同中的待遇可能不一致，发生争议时难以核对。',
     suggestion: '建议把口头承诺、实际薪资和待遇写进同一份合同，由双方签字确认。',
-    match: (s) => paired(s, /另签|另行签订|不写入本?合同|不体现在本?合同|口头约定|口头承诺|两份合同|阴阳合同/, /工资|薪资|月薪|报酬|底薪|待遇|社保|合同|协议/),
+    match: (s) => paired(s, fake, benefits),
   },
   {
     category: 'social_insurance', name: '社保与保险缺失', severity: 'medium',
@@ -190,7 +193,7 @@ export function checkContractSafety(fullText: string, contractType: ContractType
   const alerts = [...matches.values()].sort((a, b) =>
     Number(b.severity === 'high') - Number(a.severity === 'high')
     || (a.quoteRange?.start ?? Infinity) - (b.quoteRange?.start ?? Infinity)
-  ).slice(0, 5);
+  ).slice(0, 8);
   const high = alerts.filter((alert) => alert.severity === 'high').length;
   return { alerts, checked, high, medium: alerts.length - high };
 }

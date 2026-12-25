@@ -67,7 +67,7 @@ function assertReviewed(events, incomplete = false) {
 test('deep 启用发现、预检索和跨条款自检，保留 9 个完成事件', async () => {
   assert.equal(maxDuration, 60);
   const secondQuote = '合同期内租金保持不变。';
-  conflicts = [{ title: '租金约定冲突', firstQuote: quote, secondQuote,
+  conflicts = [{ title: '租金约定冲突', firstQuote: quote, secondQuote, sharedSubject: '租金',
     conflict: '两处调价约定不一致', advice: '请双方明确租金能否在租期内调整。' }];
   const events = await run({ mode: 'deep', fullText: text + '\n' + secondQuote });
   assertReviewed(events);
@@ -80,7 +80,8 @@ test('deep 启用发现、预检索和跨条款自检，保留 9 个完成事件
   assert.equal(search.query, finding.issue + ' ' + quote);
   assert.deepEqual(events.filter((e) => e.type === 'risk').map((e) => e.data.dimensionId), ['other', 'selfcheck']);
   const audit = events.filter((e) => e.type === 'review-audit');
-  assert.equal(audit.at(-2).message, '归类与试改完成，开始条款自检');
+  assert.equal(audit.at(-3).message, '归类与试改完成，开始条款自检');
+  assert.equal(audit.at(-2).message, '补充条款检查：命中 0 项（无）');
   assert.equal(audit.at(-1).message, '审查完成，共 2 条结论（已合并重复）');
 });
 

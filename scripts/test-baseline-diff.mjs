@@ -6,7 +6,7 @@ import { registerSourceLoader } from './register-source-loader.mjs';
 const loader = registerSourceLoader();
 after(() => loader.deregister());
 const { diffContract } = await import('../src/lib/baseline/engine.ts');
-const { segmentContractClauses } = await import('../src/lib/baseline/segment.ts');
+const { dedupeContractClauses, segmentContractClauses } = await import('../src/lib/baseline/segment.ts');
 const { getBaseline } = await import('../src/lib/baseline/registry.ts');
 const { POST } = await import('../src/app/api/baseline/route.ts');
 const { extractDocIndex } = await import('../src/lib/pdf/extract.ts');
@@ -21,6 +21,9 @@ const baseline = getBaseline('tripartite');
 const texts = baseline.clauses.map(({ text }) => text);
 const original = texts.join('\n');
 const doc = await extract('fixtures/eval/三方协议_四川版_已填.pdf');
+const sichuan = (await extract('public/samples/tripartite-sichuan.pdf')).fullText;
+const dup36 = sichuan.slice(0, 1774) + '\n' + sichuan.slice(1600, 1774) + sichuan.slice(1774);
+const dupMain = dup36.slice(0, 1266) + '\n' + sichuan.slice(1213, 1266) + dup36.slice(1266);
 const keywords = ['服务期', '违约金', '试用期', '协议解除', '报到时间', '户口'];
 
 function checkSegments({ segments, userClause, baselineClause }) {
@@ -116,4 +119,50 @@ test('baseline API validates input and only supports tripartite contracts', asyn
   const response = await post('tripartite');
   assert.equal(response.status, 200);
   assert.equal((await response.json()).data.summary.added, 6);
+});
+
+test('四川版重拍备注 3–6 仍只有六项新增不利', () => {
+  const { summary } = diffContract(dup36, baseline);
+  assert.deepEqual([summary.added, summary.modified, summary.missing, summary.moreBurden], [6, 0, 0, 6]);
+});
+
+test('正文第六条和备注同时重拍，传入预分段也去重', () => {
+  for (const options of [{}, { clauses: segmentContractClauses(dupMain) }]) {
+    const { summary } = diffContract(dupMain, baseline, options);
+    assert.deepEqual([summary.added, summary.modified, summary.missing], [6, 0, 0]);
+  }
+});
+
+test('签章页孤立金额不并入户口项，违约金续行与连续原文区间保留', () => {
+  const text = dupMain.replace('原籍。', '原籍。\n（450,000.00）。');
+  const { diffs, summary } = diffContract(text, baseline);
+  assert.equal(summary.added, 6);
+  assert.equal(diffs.length, 6);
+  assert.ok(diffs[5].userClause.quote.endsWith('原籍。'));
+  assert.equal(diffs[5].userClause.quoteRange.end, text.indexOf('原籍。') + 3);
+  for (const { userClause: { quote, quoteRange } } of diffs) {
+    assert.equal(text.slice(quoteRange.start, quoteRange.end), quote);
+  }
+  const continued = '2、违约金伍万元整\n（¥50,000.00）。';
+  assert.equal(segmentContractClauses(continued)[0].quote, continued);
+});
+
+test('同节同号的相同、近似条款合并，保留完整原文，区分期限和编号', () => {
+  const item = '1、双方同意按照学校要求及时提交毕业证明材料并在规定期限内完成全部报到手续及相关材料核对工作。';
+  const duration = '1、协议期限为三个月，双方均应按期履行各项约定。';
+  const merge = (...items) => dedupeContractClauses(segmentContractClauses(items.join('\n')));
+  assert.equal(merge(item, item).length, 1);
+  assert.equal(merge(item, item.replace('提交', '递交')).length, 1);
+  assert.equal(merge(item.slice(0, 15), item)[0].quote, item);
+  assert.equal(merge(duration, duration.replace('三个月', '六个月')).length, 2);
+  const [first] = segmentContractClauses(item);
+  assert.equal(dedupeContractClauses([first, { ...first, article: '2' }]).length, 2);
+});
+
+test('重拍页独立签字行不留下甲方前缀，户口项保留首次定位', () => {
+  const first = '6、户口：乙方户口迁回原籍。';
+  const text = [first, '（450,000.00）。', first, '甲方签字：____', '乙方盖章：____'].join('\n');
+  const [item] = dedupeContractClauses(segmentContractClauses(text));
+  assert.equal(item.quote, first);
+  assert.deepEqual(item.quoteRange, { start: 0, end: first.length });
 });

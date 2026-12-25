@@ -32,6 +32,8 @@ export type PromiseComparison = {
   high: number;
   medium: number;
   info: number;
+  none: number;
+  unclear: number;
   headline: string;
   questions: string[];
 };

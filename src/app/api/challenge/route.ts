@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import { guardRequest } from '@/lib/api/guard';
 import { challengeRisk } from '@/lib/agent/challenger';
 import { challengeLimitMessage, duplicateChallengeReasonMessage, hasDuplicateChallengeReason, maxChallengeCount } from '@/lib/challenge';
 import { LLMError } from '@/lib/llm/client';
 import { NDJSON_CONTENT_TYPE, streamNdjson } from '@/lib/llm/ndjson';
 import { ChallengeHistorySchema, ChallengeReasonSchema, ContractTypeSchema, RiskItemSchema } from '@/lib/llm/schema';
+import { fitStatute } from '@/lib/rag/statute-fit';
 import { findStatuteById } from '@/lib/rag/statutes';
 import { allowsReportStatute, sanitizeReportText } from '@/lib/review-output';
 import type { StatuteSearchTrace } from '@/lib/types';
@@ -13,7 +15,7 @@ const ChallengeRequestSchema = z.object({
   risk: RiskItemSchema,
   userReason: ChallengeReasonSchema,
   history: ChallengeHistorySchema.optional(),
-  fullText: z.string().refine((text) => text.trim().length > 0),
+  fullText: z.string().max(200_000).refine((text) => text.trim().length > 0),
   contractType: ContractTypeSchema,
 });
 
@@ -22,6 +24,8 @@ function getErrorMessage(error: unknown): string {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const blocked = guardRequest(request, 'challenge', { limit: 40, windowMs: 10 * 60_000, maxBytes: 1024 * 1024 });
+  if (blocked) return blocked;
   const input = ChallengeRequestSchema.safeParse(await request.json().catch(() => undefined));
   if (!input.success) {
     return Response.json({ ok: false, error: '请提供有效的原结论、复核理由、复核历史、合同全文和合同类型。' }, { status: 400 });
@@ -47,7 +51,8 @@ export async function POST(request: Request): Promise<Response> {
   async function runChallenge(onSearch?: (trace: StatuteSearchTrace) => void) {
     const result = await challengeRisk({ risk, userReason, history, fullText, contractType }, onSearch);
     const candidate = result.newStatuteId ? findStatuteById(result.newStatuteId, contractType) : null;
-    const newStatute = candidate && allowsReportStatute(candidate, contractType) ? candidate : null;
+    const newStatute = candidate && allowsReportStatute(candidate, contractType)
+      ? fitStatute(candidate, `${risk.title} ${risk.issue} ${risk.quote}`, contractType) : null;
     return {
       ...result,
       reason: sanitizeReportText(result.reason, contractType, 16),

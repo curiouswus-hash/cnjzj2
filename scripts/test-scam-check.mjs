@@ -19,7 +19,7 @@ function check(text, type, categories) {
   const { alerts, high, medium, checked } = report;
   assert.deepEqual(alerts.map((a) => a.category), categories);
   assert.equal(checked.length, type === 'lease' ? 3 : 7);
-  assert.ok(alerts.length <= 5);
+  assert.ok(alerts.length <= 8);
   assert.equal(high + medium, alerts.length);
   for (const [i, alert] of alerts.entries()) {
     assert.equal(alert.severity, i < high ? 'high' : 'medium');
@@ -45,23 +45,26 @@ for (const [type, file] of [
   });
 }
 
-const highCategories = ['fee', 'id_document', 'loan', 'overseas', 'pyramid'];
+const allCategories = ['fee', 'id_document', 'loan', 'overseas', 'pyramid', 'fake_contract', 'social_insurance'];
 test('首页招聘示例只有一页，现有计划能识别，文字层包含七类条款', async () => {
   const { fullText, pageCount } = await extract('public/samples/recruitment-trap-demo.pdf');
   assert.equal(pageCount, 1);
   assert.match(fullText, /示例·虚构数据/);
   const type = detectContractType(fullText);
   assert.equal(type, 'tripartite');
-  assert.equal(check(fullText, type, highCategories).high, 5);
+  const report = check(fullText, type, allCategories);
+  assert.equal(report.alerts.length, 7);
+  assert.equal(report.high, 5);
+  assert.equal(report.medium, 2);
   check(fullText.split('\n').filter((line) => /口头承诺|放弃社会保险/.test(line)).join('\n'),
     type, ['fake_contract', 'social_insurance']);
 });
 
-test('三方和实习七类均可识别，合并时先按等级再按原文排序，保留五条', () => {
+test('三方和实习七类均可识别，合并时先按等级再按原文排序，保留七条', () => {
   const text = '入职前缴纳服装费 800 元、培训费 6000 元；乙方交存身份证原件；乙方办理培训分期贷款。'
     + '甲方口头承诺月薪 12000 元，不写入本合同。境外项目月入过万包吃包住！乙方自愿放弃社会保险。发展下线按业绩提成。';
   for (const type of ['tripartite', 'internship']) {
-    const report = check(text, type, highCategories);
+    const report = check(text, type, allCategories);
     assert.equal(report.high, 5);
     assert.match(report.alerts[0].title, /培训费/);
     assert.deepEqual(report, checkContractSafety(text, type));
@@ -69,6 +72,21 @@ test('三方和实习七类均可识别，合并时先按等级再按原文排�
     assert.equal(mixed.medium, 2);
   }
   check(text, 'lease', []);
+});
+
+test('补充协议附件、普通另签条款和跨句待遇不触发阴阳合同提醒', () => {
+  for (const type of ['tripartite', 'internship']) {
+    check('根据实际情况在协议最后的空白行中进行补充约定，也可另行签订补充协议作为附件。', type, []);
+    check('双方另行签订劳动合同。工资按月结算。福利事项另行签订补充协议。', type, []);
+  }
+});
+
+test('同句包含工资待遇和口头承诺或另签合同时仍提醒并定位原文', () => {
+  for (const text of ['甲方口头承诺月薪12000元，不写入本合同', '另签合同，工资待遇另算', '奖金和津贴另行签订劳动合同']) {
+    for (const type of ['tripartite', 'internship']) {
+      assert.equal(check(text, type, ['fake_contract']).alerts[0].quote, text);
+    }
+  }
 });
 
 test('收费分级，同类优先高等级并保留首次命中', () => {

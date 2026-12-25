@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { guardRequest } from '@/lib/api/guard';
 import { diffContract } from '@/lib/baseline/engine';
 import { getBaseline } from '@/lib/baseline/registry';
 import { ContractTypeSchema } from '@/lib/llm/schema';
@@ -6,11 +7,13 @@ import { ContractTypeSchema } from '@/lib/llm/schema';
 export const maxDuration = 30;
 
 const inputSchema = z.object({
-  fullText: z.string().refine((text) => text.trim().length > 0),
+  fullText: z.string().max(200_000).refine((text) => text.trim().length > 0),
   contractType: ContractTypeSchema,
 });
 
 export async function POST(request: Request): Promise<Response> {
+  const blocked = guardRequest(request, 'baseline', { limit: 60, windowMs: 10 * 60_000, maxBytes: 1024 * 1024 });
+  if (blocked) return blocked;
   const input = inputSchema.safeParse(await request.json().catch(() => null));
   if (!input.success) {
     return Response.json({ ok: false, error: '请提供合同原文和有效的合同类型' }, { status: 400 });

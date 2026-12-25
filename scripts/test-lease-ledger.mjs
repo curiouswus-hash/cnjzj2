@@ -57,6 +57,8 @@ test('模板只算年化，不默认金额、起止日和退押金日期', () =>
 
 test('深圳样本手动试算首期、名义总租金、30 天违约金及到期日', () => {
   const plan = buildLeasePlan(blank, inputs);
+  assert.equal(blank.lateRatePerTenThousand.value, 3);
+  assert.equal(blank.lateRatePerTenThousand.note, undefined);
   assert.equal(plan.upfront, 9000);
   assert.equal(plan.lateFee30, 27);
   assert.equal(plan.annualizedRatePercent, 10.95);
@@ -66,6 +68,55 @@ test('深圳样本手动试算首期、名义总租金、30 天违约金及到�
   assert.equal(node(plan, 'signing').amount, 9000);
   assert.ok(plan.warnings.every(w => !w.includes('未填写月租金')));
   assert.equal(blank.monthlyRent.value, null);
+});
+
+test('逾期支付或缴纳租金的日费率保留租金引文，按月租金试算', () => {
+  for (const text of [
+    '乙方逾期支付租金的，应当按日万分之五承担违约责任。',
+    '乙方逾期缴纳租金的，按照日万分之五承担违约责任。',
+    '乙方迟延缴纳租金的，\n应按日万分之五承担违约责任。',
+  ]) {
+    const ledger = extractLeaseLedger(text);
+    const rate = ledger.lateRatePerTenThousand;
+    assert.equal(rate.value, 5);
+    assert.equal(rate.note, undefined);
+    assert.ok(text.includes(rate.ref.quote));
+    assert.match(rate.ref.quote, /租金/);
+    assert.equal(buildLeasePlan(ledger, inputs).lateFee30, 45);
+  }
+});
+
+test('按日计费与月租金基数分开识别，交房、退款和日租金不套用月租金', () => {
+  for (const text of [
+    '应当按照日万分之五的标准承担违约责任。',
+    '逾期交房、返还押金或租金，应当按照日万分之五的标准承担违约责任。',
+    '逾期支付租金、押金或费用按日万分之五。',
+    '逾期支付租金的，按照日租金的万分之五承担违约责任。',
+    '按照日租金的万分之五。',
+    '逾期缴纳租金的，另行协商。返还押金逾期按照日万分之五。',
+    '逾期按照日租金的万分之五承担违约责任。',
+    '返还押金逾期按照日万分之五承担违约责任。',
+    '按天万分之5。',
+  ]) {
+    const ledger = extractLeaseLedger(text);
+    const rate = ledger.lateRatePerTenThousand;
+    assert.equal(rate.value, 5);
+    assert.equal(rate.note, '计费基数需确认');
+    assert.ok(text.includes(rate.ref.quote));
+    const plan = buildLeasePlan(ledger, inputs);
+    assert.equal(plan.lateFee30, null);
+    assert.equal(plan.annualizedRatePercent, 18.25);
+    assert.ok(plan.warnings.some(w => w.includes('计费基数需确认')));
+  }
+  assert.equal(buildLeasePlan(extractLeaseLedger('逾期租金按日万分之三。'), inputs).lateFee30, 27);
+});
+
+test('按月、按年、无周期或未填的费率不作为日费率', () => {
+  for (const text of ['按月万分之五', '按年万分之五', '违约金万分之五', '日费率另议', '按照日万分之。']) {
+    const ledger = extractLeaseLedger(text);
+    assert.equal(ledger.lateRatePerTenThousand.value, null);
+    assert.equal(buildLeasePlan(ledger, inputs).lateFee30, null);
+  }
 });
 
 test('按上限估算押金明确提示，零押金和超上限输入单独处理', () => {
@@ -140,7 +191,18 @@ test('无效试算输入均忽略并提示，不吞掉合同原值', () => {
   assert.equal(plan.startDate, '2027-01-01');
   assert.equal(plan.warnings.filter(w => w.includes('已忽略')).length, 4);
   assert.equal(buildLeasePlan(filled, { monthlyRent: null }).monthlyRent, 3000);
-  assert.equal(buildLeasePlan(blank, { monthlyRent: 1000.567 }).monthlyRent, 1000.57);
+  assert.equal(buildLeasePlan(blank, { monthlyRent: 1000.567 }).monthlyRent, null);
+});
+
+test('月租为零时跳过押金上限，试算金额不足一分时不取整', () => {
+  const free = buildLeasePlan(blank, { monthlyRent: 0, deposit: 100 });
+  assert.equal(free.monthlyRent, 0);
+  assert.ok(!free.warnings.some(w => w.includes('押金超过')));
+  const invalid = buildLeasePlan(blank, { monthlyRent: 0.005, deposit: 0.005 });
+  assert.equal(invalid.monthlyRent, null);
+  assert.equal(invalid.deposit, null);
+  assert.equal(invalid.warnings.filter(w => w.includes('输入无效')).length, 2);
+  assert.equal(buildLeasePlan(blank, { monthlyRent: 1000.57 }).monthlyRent, 1000.57);
 });
 
 test('空白文本、未填单价及非整月区间均不补造数据', () => {

@@ -48,13 +48,17 @@ function findSpans(text: string) {
   scan('studentid', /(?:学号|考生号|准考证号)[:：\s]*([A-Za-z0-9]{4,20})(?![A-Za-z0-9年月日元])/gu);
   scan('idcard', /身份证(?:号码?)?[:：\s]*(\d{14,17}[\dXx])(?![\dXx])/gu);
   scan('bankcard', /(?:银行卡号|账号|卡号)[:：\s]*(\d{16,19})(?!\d)/gu);
-  for (const match of text.matchAll(/(?<!\d)\d{14,18}[\dXx](?![\dXx])/gu)) {
+  for (const match of text.matchAll(/\d{14,18}[\dXx]/gu)) {
+    if (/\d/u.test(text[match.index - 1] ?? '') || /[\dXx]/u.test(text[match.index + match[0].length] ?? '')) continue;
     const value = match[0];
     if (/(?:合同编号|协议编号|订单号|金额|人民币|[￥¥])[:：\s]*$/u.test(text.slice(Math.max(0, match.index - 20), match.index))) continue;
     if (/^\d{15}$/u.test(value) || (value.length === 18 && validId(value))) add('idcard', match.index, value);
     else if (/^\d{16,19}$/u.test(value) && validBankCard(value)) add('bankcard', match.index, value);
   }
-  scan('phone', /(?<!\d)(1[3-9]\d{9})(?!\d)/gu);
+  for (const match of text.matchAll(/(1[3-9]\d{9})/gu)) {
+    if (/\d/u.test(text[match.index - 1] ?? '') || /\d/u.test(text[match.index + match[0].length] ?? '')) continue;
+    add('phone', match.index, match[1]!);
+  }
   scan('phone', /(0[1-9]\d{1,2}-\d{7,8})(?=\D|$|\d{6}(?:\D|$))/gu);
   // PDF cells may join a phone number directly to the local part of an email.
   for (const match of text.matchAll(/[a-zA-Z0-9._%+-]{1,80}@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}/gu)) {
@@ -75,7 +79,10 @@ function findSpans(text: string) {
 
   function address(start: number, raw: string, labelled: boolean) {
     const value = raw.split(/(?:联系电话|电话|手机|邮箱|邮编|邮政编码|身份证|联系人|姓名|签字|开户行|账号|租金|面积|建筑面积|用途|产权证|以下简称)/u)[0]!.trimEnd();
-    const prefix = value.match(/^(?:\p{Script=Han}{2,8}?(?:省|自治区))?(?:\p{Script=Han}{2,8}?(?:市|自治州))?(?:\p{Script=Han}{1,8}?(?<!小|园)(?:区|县|旗))?/u)![0];
+    const rawPrefix = value.match(/^(?:\p{Script=Han}{2,8}?(?:省|自治区))?(?:\p{Script=Han}{2,8}?(?:市|自治州))?(?:\p{Script=Han}{1,8}?(?:区|县|旗))?/u)![0];
+    const prefix = /[小园][区县旗]$/u.test(rawPrefix)
+      ? value.match(/^(?:\p{Script=Han}{2,8}?(?:省|自治区))?(?:\p{Script=Han}{2,8}?(?:市|自治州))?/u)![0]
+      : rawPrefix;
     const detail = value.slice(prefix.length);
     const end = detail.match(/^.*(?:路|街道?|巷|弄|大道|村|镇|乡|号|小区|花园|大厦|园区|公寓|栋|幢|座|单元|楼|层|室)(?:[A-Za-z0-9-]{1,5}(?=\s*$))?/u);
     if (!end || (!labelled && !/[省市]/u.test(prefix))) return;

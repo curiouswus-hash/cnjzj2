@@ -84,7 +84,7 @@ function toStoredDocument(file: ReviewFile, doc: DocIndex): StoredDocument {
   return {
     ...file,
     pageCount: doc.pageCount,
-    ...(file.image?.origin === 'pdf-scan' && { totalPages: doc.totalPages }),
+    ...(doc.totalPages !== undefined && { totalPages: doc.totalPages }),
     textLength: doc.fullText.length,
   };
 }
@@ -156,6 +156,6 @@ export function rebuildDocIndex(document: StoredDocument, blocks: TextBlock[]): 
   return {
     fileName, pageCount, fullText, blocks,
     ...(document.image && { source: 'image' as const }),
-    ...(totalPages !== undefined && { totalPages, truncated: totalPages > pageCount }),
+    ...(totalPages !== undefined && { totalPages, truncated: totalPages > pageCount + (document.image?.failedPages?.length ?? 0) }),
   };
 }

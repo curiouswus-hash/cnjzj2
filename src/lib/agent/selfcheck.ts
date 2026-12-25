@@ -14,6 +14,7 @@ const ConflictSchema = z.object({
   title: field(4, 40),
   firstQuote: field(4, 120),
   secondQuote: field(4, 120),
+  sharedSubject: z.string().transform(text => buildCompactMap(text).compact).pipe(z.string().min(2).max(20)),
   conflict: field(6, 60),
   advice: field(10, 200),
 });
@@ -48,10 +49,45 @@ function toFinding(fullText: string, { first, second, conflict, ...details }: Co
   return normalizeRiskDraft({ ...draft.data, dimensionId: selfCheckDimension.id, quoteRange, statute: null });
 }
 
-export function reviewLocalConsistency(fullText: string, signing = findSigningConflicts(fullText)) {
-  return [...signing, ...findStructuralConflicts(fullText)]
+export function reviewLocalConsistency(fullText: string, signing = findSigningConflicts(fullText), source?: 'pdf' | 'image') {
+  return [...signing, ...findStructuralConflicts(fullText, { numberingGap: source !== 'image' })]
     .map((finding) => toFinding(fullText, finding))
     .filter((finding) => finding !== null);
+}
+
+function specifiesDeferredPenalty(first: string, second: string) {
+  return /违约金(?:金额|数额|标准)?(?:由双方)?另行约定/u.test(first)
+    && !/违约金[^。；]*元/u.test(first)
+    && /违约金(?:为)?(?:人民币)?[\d,，.零一二三四五六七八九十百千万]+元/u.test(second);
+}
+
+export function isSupplementalDurationConflict(first: string, second: string, subject: string, conflict: string) {
+  if (!/期限|试用期|租期|服务期|时间|时长/u.test(subject + conflict)) return false;
+  const restriction = /不得|不超过|至少|最长|最短|以内|超过|无需|无须|不承担|不支付/u;
+  if (restriction.test(first) || restriction.test(second)) return false;
+  const duration = /(?:\d+|[零〇一二三四五六七八九十百千万亿两]+)\s*(?:个)?(?:月|日|天|年|周)/u;
+  return duration.test(first) !== duration.test(second);
+}
+
+const wordSegmenter = new Intl.Segmenter('zh', { granularity: 'word' });
+const genericTerms = new Set([
+  '甲方', '乙方', '丙方', '双方', '一方', '对方', '合同', '协议', '条款', '约定', '应当', '可以', '或者', '以及',
+  '按照', '标准', '承担', '责任', '支付', '期限', '时间', '日内', '义务', '负责', '规定', '有关', '相关', '进行',
+]);
+
+function subjectTerms(quote: string): string[] {
+  return Array.from(wordSegmenter.segment(quote), ({ segment }) => segment).filter(word =>
+    /^\p{Script=Han}{2,}$/u.test(word) && !/[零〇一二三四五六七八九十百千万亿两]/u.test(word) && !genericTerms.has(word));
+}
+
+function sharesSubject(left: string, right: string, subject: string): boolean {
+  const inLeft = left.includes(subject);
+  const inRight = right.includes(subject);
+  if (inLeft && inRight) return true;
+  if ((!inLeft && !inRight) || genericTerms.has(subject)) return false;
+  // 例如“违约责任”和“违约金”措辞不同，仍须有“租金”等共同实词。
+  const terms = new Set(subjectTerms(left));
+  return subjectTerms(right).some(word => terms.has(word));
 }
 
 async function findClauseConflicts(fullText: string, known: readonly ConsistencyFinding[], signal?: AbortSignal) {
@@ -70,9 +106,14 @@ async function findClauseConflicts(fullText: string, known: readonly Consistency
   for (const item of result.data.conflicts) {
     const parsed = ConflictSchema.safeParse(item);
     if (!parsed.success) continue;
-    const { firstQuote, secondQuote, ...details } = parsed.data;
-    const firstMatch = locateCompactQuote(compactText, firstQuote.replace(/\s+/gu, ''));
-    const secondMatch = locateCompactQuote(compactText, secondQuote.replace(/\s+/gu, ''));
+    const { firstQuote, secondQuote, sharedSubject, ...details } = parsed.data;
+    const left = buildCompactMap(firstQuote).compact;
+    const right = buildCompactMap(secondQuote).compact;
+    if (!sharesSubject(left, right, sharedSubject)) continue;
+    if (specifiesDeferredPenalty(left, right) || specifiesDeferredPenalty(right, left)) continue;
+    if (isSupplementalDurationConflict(left, right, sharedSubject, details.conflict)) continue;
+    const firstMatch = locateCompactQuote(compactText, left);
+    const secondMatch = locateCompactQuote(compactText, right);
     if (!firstMatch || !secondMatch || overlaps(firstMatch, secondMatch)) continue;
 
     const [first, second] = firstMatch.start < secondMatch.start ? [firstMatch, secondMatch] : [secondMatch, firstMatch];
@@ -89,10 +130,10 @@ type SelfCheckEvent =
   | Extract<StreamEvent, { type: 'reviewed' }>
   | ReviewAuditEvent;
 
-export async function* streamContractSelfCheck(fullText: string, signal?: AbortSignal): AsyncGenerator<SelfCheckEvent> {
+export async function* streamContractSelfCheck(fullText: string, signal?: AbortSignal, source?: 'pdf' | 'image'): AsyncGenerator<SelfCheckEvent> {
   signal?.throwIfAborted();
   const signing = findSigningConflicts(fullText);
-  for (const data of reviewLocalConsistency(fullText, signing)) yield { type: 'risk', data };
+  for (const data of reviewLocalConsistency(fullText, signing, source)) yield { type: 'risk', data };
 
   let conflicts: ConsistencyFinding[];
   try {

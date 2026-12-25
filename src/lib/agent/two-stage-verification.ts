@@ -18,6 +18,18 @@ export function issueSentences(issue: string): string[] {
 }
 
 const omissionPrefix = /^原文未(?:提及|约定)/u;
+
+export function normalizeIssueOmissionSentences(issue: string): string {
+  const sentences = issueSentences(issue);
+  const normalized = sentences.map((sentence) => omissionPrefix.test(sentence)
+    ? sentence.replace(/，\s*也?\s*(未(?:约定|提及))/gu, '。原文$1')
+      .replace(/，\s*(?:且|同时|则)?\s*(?=(?:甲方|乙方|丙方|双方|任何一方)(?:可能|将|会|需|须|应|有权|因此|从而|意味着))/u, '。')
+    : sentence);
+  // Preserve the original repair and edit inputs when there is nothing to split.
+  if (normalized.every((sentence, index) => sentence === sentences[index])) return issue.replace(/。{2,}/gu, '。');
+  return normalized.join('。') + (issue.endsWith('。') ? '。' : '');
+}
+
 const unmarkedOmission = /未(?:提及|约定|列举|明确|说明|写明|设(?:定|置)?|规定)|(?:无|没有)(?:上限|标准)|缺乏约束|不明(?:确)?$|不清(?:楚)?$/u;
 const absoluteLimitDenial = /(?:无|没有|未设(?:定|置)?|不设(?:定|置)?)(?:任何|总额|累计)?(?:上限|标准|限制|时限(?:约束)?)|(?:免于|无需|不用)承担(?:额外|任何)?(?:赔偿|违约)?责任/gu;
 const blanketRemedyDenial = /无(?:任何|其他)?救济|(?:没有|丧失|失去|不能寻求)(?:任何|其他|一切)?(?:争议)?救济/u;

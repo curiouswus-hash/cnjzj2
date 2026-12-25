@@ -4,7 +4,7 @@ import { registerSourceLoader } from './register-source-loader.mjs';
 
 const loader = registerSourceLoader();
 after(() => loader.deregister());
-const { buildRebuttals, buildSigningChecklist, formatCountdown } = await import('../src/lib/coach/rebuttals.ts');
+const { buildRebuttals, buildSigningChecklist, formatCoachFinishMessage, formatCountdown } = await import('../src/lib/coach/rebuttals.ts');
 
 const risk = { title: '请确认条件', issue: '条件不清楚。请核实。', advice: '请补充条件。', statute: null };
 
@@ -44,10 +44,10 @@ test('fallback uses only the first sentence and ignores keywords in the quote', 
   assert.ok(rows.every((row) => !('basis' in row)));
 });
 
-test('template keeps 60 characters intact and adds ellipsis only for longer advice', () => {
+test('template keeps 60 characters intact and omits any remaining text', () => {
   const advice = '字'.repeat(59) + '𠮷';
-  assert.ok(replies({ advice })[0].response.endsWith(advice));
-  assert.ok(replies({ advice: advice + '多' })[0].response.endsWith(advice + '…'));
+  assert.ok(replies({ advice })[0].response.endsWith(advice + '。其他条款不变。'));
+  assert.ok(replies({ advice: advice + '多' })[0].response.endsWith(advice + '。其他条款不变。'));
 });
 
 test('specific calculator wins over first tool, then statute, and flags only reference results', () => {
@@ -85,6 +85,57 @@ test('checklists share seven stable rows and include only the relevant contract 
   }
 });
 
+test('陪签完成记录区分全勾、部分核对和不同清单长度', () => {
+  assert.equal(formatCoachFinishMessage(10, 10), '已完成签前 3 分钟核对（已核对 10 / 10 项）');
+  assert.equal(formatCoachFinishMessage(1, 10), '已完成签前 3 分钟核对（已核对 1 / 10 项，未核对 9 项）');
+  assert.equal(formatCoachFinishMessage(0, 13), '已完成签前 3 分钟核对（已核对 0 / 13 项，未核对 13 项）');
+});
+
+test('progress 保存后可恢复陪签日志，保留原审查时间且不会重建已删除条目', async (t) => {
+  const { writeReviewSnapshot, readReviewSnapshot, listReviewHistory } = await import('../src/lib/store/review-cache.ts');
+  const id = '123-4567';
+  const file = { fileName: '测试.pdf', fileBuffer: new ArrayBuffer(8) };
+  const doc = { pageCount: 1, fullText: '', blocks: [] };
+  const entry = { id, fileName: file.fileName, savedAt: 100, highCount: 0, midCount: 0, pageCount: 1, sourceMode: 'pdf' };
+  const storage = new Map([['review:index', JSON.stringify([entry])], ['review:' + id, '{}']]);
+  globalThis.window = { navigator: {}, localStorage: {
+    get length() { return storage.size; },
+    key: i => [...storage.keys()][i],
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  } };
+  t.after(() => { delete globalThis.window; });
+  const auditLog = [
+    { id: '1', type: 'system', at: 100, message: '审查模式：深度（两阶段核验）' },
+    { id: '2', type: 'system', at: 200, message: formatCoachFinishMessage(1, 10) },
+  ];
+  const data = { plan: { contractType: 'tripartite', dimensions: [] }, risks: [], auditLog };
+  await writeReviewSnapshot(id, file, doc, 1, data, 'progress');
+  const restored = readReviewSnapshot(id);
+  assert.deepEqual(restored.auditLog, auditLog);
+  assert.equal(restored.savedAt, entry.savedAt);
+  assert.deepEqual(listReviewHistory(), [entry]);
+  storage.clear();
+  await assert.rejects(writeReviewSnapshot(id, file, doc, 1, data, 'progress'), /记录不存在/);
+  assert.equal(storage.size, 0);
+});
+
 test('countdown pads minutes and seconds and stops at zero', () => {
   assert.deepEqual([180, 65, 0, -1].map(formatCountdown), ['03:00', '01:05', '00:00', '00:00']);
+});
+
+test('模板回应只包含可直接说出口的短句', () => {
+  for (const [advice, ask] of [
+    ['待协商。「4、协议解除…」涉及的待决定事项包括…', '请把这条改成双方对等的写法'],
+    ['需要双方确认：通知期限。', '请把这条改成双方对等的写法'],
+    ['修改建议待核对。锚点不是完整原句或条项。', '请把这条的触发条件和后果写清楚'],
+    ['该条建议未通过试改复核，请核对。', '请把这条的触发条件和后果写清楚'],
+    ['', '请把这条的触发条件和后果写清楚'],
+    ['请补充条件。。下一句。', '请补充条件'],
+  ]) {
+    const { response } = replies({ advice })[0];
+    assert.equal(response, `模板不是不能协商。我只改这一条：${ask}。其他条款不变。`);
+    assert.doesNotMatch(response, /待协商。|。。|修改建议待核对|锚点/);
+  }
 });
