@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "test": "node --test \"scripts/test-*.mjs\"",
+    "typecheck": "tsc --noEmit",
+    "verify": "npm run typecheck && npm test && npm run build",
     "mcp": "tsx mcp-server/index.ts",
     "test:mcp": "node scripts/test-mcp.mjs",
     "eval:ablation": "node scripts/eval-ablation.mjs",

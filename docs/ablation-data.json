@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-20T10:42:44.282Z",
+  "generatedAt": "2026-12-26T05:10:56.985Z",
   "model": "deepseek-flash",
   "node": "v24.24.0",
   "runs": [
@@ -27,7 +27,7 @@
       "warnings": 0,
       "warningMessages": [],
       "parseIssues": 0,
-      "elapsedMs": 8731,
+      "elapsedMs": 7564,
       "attempts": 1
     },
     {
@@ -35,9 +35,9 @@
       "contractType": "tripartite",
       "mode": "deep",
       "pages": 4,
-      "total": 10,
+      "total": 9,
       "high": 2,
-      "medium": 7,
+      "medium": 6,
       "info": 1,
       "recall": {
         "hit": 5,
@@ -45,7 +45,7 @@
         "rate": 1
       },
       "missed": [],
-      "located": 10,
+      "located": 9,
       "locatedRate": 1,
       "verified": 6,
       "verifiedHigh": 2,
@@ -54,7 +54,7 @@
       "warnings": 0,
       "warningMessages": [],
       "parseIssues": 0,
-      "elapsedMs": 9046,
+      "elapsedMs": 6585,
       "attempts": 1
     },
     {
@@ -78,10 +78,12 @@
       "verifiedHigh": 3,
       "withTools": 2,
       "sameQuoteGroups": 1,
-      "warnings": 0,
-      "warningMessages": [],
+      "warnings": 1,
+      "warningMessages": [
+        "模型未能按三段字数要求改写问题，请重试。"
+      ],
       "parseIssues": 0,
-      "elapsedMs": 9333,
+      "elapsedMs": 10278,
       "attempts": 1
     },
     {
@@ -108,7 +110,7 @@
       "warnings": 0,
       "warningMessages": [],
       "parseIssues": 0,
-      "elapsedMs": 8155,
+      "elapsedMs": 6457,
       "attempts": 1
     },
     {
@@ -116,24 +118,22 @@
       "contractType": "lease",
       "mode": "fast",
       "pages": 19,
-      "total": 9,
+      "total": 10,
       "high": 1,
-      "medium": 7,
+      "medium": 8,
       "info": 1,
       "recall": null,
       "missed": [],
-      "located": 9,
+      "located": 10,
       "locatedRate": 1,
       "verified": 1,
       "verifiedHigh": 1,
       "withTools": 0,
       "sameQuoteGroups": 0,
-      "warnings": 1,
-      "warningMessages": [
-        "模型返回的风险引用无法在合同原文中定位，请重试。"
-      ],
+      "warnings": 0,
+      "warningMessages": [],
       "parseIssues": 0,
-      "elapsedMs": 11600,
+      "elapsedMs": 8478,
       "attempts": 1
     },
     {
@@ -143,8 +143,8 @@
       "pages": 19,
       "total": 17,
       "high": 1,
-      "medium": 9,
-      "info": 7,
+      "medium": 10,
+      "info": 6,
       "recall": null,
       "missed": [],
       "located": 17,
@@ -156,7 +156,7 @@
       "warnings": 0,
       "warningMessages": [],
       "parseIssues": 0,
-      "elapsedMs": 21066,
+      "elapsedMs": 20674,
       "attempts": 1
     }
   ],
